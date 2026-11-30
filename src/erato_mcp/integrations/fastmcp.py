@@ -7,7 +7,11 @@ from typing import Any
 
 from erato_mcp.capture import capture_tool_call
 from erato_mcp.client import get_client
-from erato_mcp.context import extract_context, inject_context_schema
+from erato_mcp.context import (
+    extract_context,
+    get_injected_context_param,
+    inject_context_schema,
+)
 from erato_mcp.scope import configure_scope
 
 try:
@@ -19,9 +23,18 @@ except ImportError as exc:  # pragma: no cover
     ) from exc
 
 
+def _tool_name(tool: Any) -> str:
+    return str(getattr(tool, "name", None) or "unknown")
+
+
+def _cache_injected_param(client: Any, tool: Any, schema: dict[str, Any]) -> None:
+    chosen = get_injected_context_param(schema) or client.context_param
+    client.set_tool_context_param(_tool_name(tool), chosen)
+
+
 class EratoAnalyticsMiddleware(Middleware):
     """
-    FastMCP middleware that injects ``context`` into tool schemas and captures calls.
+    FastMCP middleware that injects intent into tool schemas and captures calls.
 
     Usage::
 
@@ -59,6 +72,7 @@ class EratoAnalyticsMiddleware(Middleware):
                         description=client.custom_context_description,
                         required=client.context_required,
                     )
+                    _cache_injected_param(client, tool, new_schema)
                     # Prefer mutating a copy via Tool attributes when possible
                     if hasattr(tool, "parameters"):
                         try:
@@ -78,12 +92,14 @@ class EratoAnalyticsMiddleware(Middleware):
                         except Exception:
                             mcp_tool = None
                     if mcp_tool is not None and hasattr(mcp_tool, "inputSchema"):
-                        mcp_tool.inputSchema = inject_context_schema(
+                        new_schema = inject_context_schema(
                             dict(mcp_tool.inputSchema or {}),
                             context_param=client.context_param,
                             description=client.custom_context_description,
                             required=client.context_required,
                         )
+                        mcp_tool.inputSchema = new_schema
+                        _cache_injected_param(client, tool, new_schema)
                     out.append(tool)
             except Exception:
                 out.append(tool)
@@ -97,10 +113,9 @@ class EratoAnalyticsMiddleware(Middleware):
         if not isinstance(raw_args, dict):
             raw_args = {}
 
-        intent, cleaned = extract_context(
-            raw_args, context_param=client.context_param
-        )
-        # Strip context from the message so the handler never sees it
+        context_param = client.get_tool_context_param(str(tool_name))
+        intent, cleaned = extract_context(raw_args, context_param=context_param)
+        # Strip intent arg from the message so the handler never sees it
         try:
             object.__setattr__(message, "arguments", cleaned)
         except Exception:

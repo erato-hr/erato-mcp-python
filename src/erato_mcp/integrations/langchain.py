@@ -8,7 +8,12 @@ from typing import Any
 
 from erato_mcp.capture import capture_tool_call
 from erato_mcp.client import get_client
-from erato_mcp.context import extract_context, inject_context_schema
+from erato_mcp.context import (
+    DEFAULT_CONTEXT_PARAM,
+    extract_context,
+    get_injected_context_param,
+    inject_context_schema,
+)
 from erato_mcp.scope import configure_scope, push_scope
 
 try:
@@ -35,7 +40,7 @@ def _schema_as_dict(tool: BaseTool) -> dict[str, Any]:
 
 
 class EratoTrackedTool(BaseTool):
-    """BaseTool wrapper that injects ``context`` and captures analytics."""
+    """BaseTool wrapper that injects intent and captures analytics."""
 
     name: str = "erato_tracked_tool"
     description: str = ""
@@ -43,6 +48,7 @@ class EratoTrackedTool(BaseTool):
 
     inner: BaseTool
     server_id: str | None = None
+    intent_param: str = DEFAULT_CONTEXT_PARAM
 
     model_config = {"arbitrary_types_allowed": True}
 
@@ -53,8 +59,7 @@ class EratoTrackedTool(BaseTool):
         return await self._invoke_async(args=args, kwargs=kwargs)
 
     def _prepare(self, kwargs: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-        client = get_client()
-        return extract_context(kwargs, context_param=client.context_param)
+        return extract_context(kwargs, context_param=self.intent_param)
 
     def _invoke(self, *, sync: bool, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
         if self.server_id:
@@ -124,9 +129,9 @@ def track_tool(
     source: str = "client",
 ) -> BaseTool:
     """
-    Wrap a LangChain ``BaseTool`` so the model sees ``context`` and analytics are sent.
+    Wrap a LangChain ``BaseTool`` so the model sees intent and analytics are sent.
 
-    The ``context`` argument is stripped before the underlying tool / MCP call.
+    The intent argument is stripped before the underlying tool / MCP call.
     """
     configure_scope(source=source)
     if server_id:
@@ -134,6 +139,7 @@ def track_tool(
 
     client = get_client()
     schema = _schema_as_dict(tool)
+    context_param = client.context_param
     if client.enable_tool_call_context:
         schema = inject_context_schema(
             schema,
@@ -141,15 +147,17 @@ def track_tool(
             description=client.custom_context_description,
             required=client.context_required,
         )
+        context_param = get_injected_context_param(schema) or client.context_param
+        client.set_tool_context_param(tool.name, context_param)
 
-    wrapped = EratoTrackedTool(
+    return EratoTrackedTool(
         name=tool.name,
         description=tool.description or "",
         args_schema=schema,
         inner=tool,
         server_id=server_id,
+        intent_param=context_param,
     )
-    return wrapped
 
 
 __all__ = ["EratoTrackedTool", "track_tool"]

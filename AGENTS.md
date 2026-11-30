@@ -1,0 +1,93 @@
+# AGENTS.md — erato-mcp
+
+Guidance for coding agents working on this repository.
+
+Human-facing docs live in `README.md` and `PUBLISH.md`. Prefer those for install/usage examples; keep this file focused on how to change the code safely.
+
+## Project overview
+
+- **PyPI name:** `erato-mcp` (`pip install erato-mcp`)
+- **Import:** `erato_mcp`
+- **GitHub (intended):** `erato-hr/erato-mcp-python`
+- **Purpose:** MCP tool-call analytics with a model-visible `__context` argument (agent intent). Events batch to Erato Expert Web (`POST /api/mcp-analytics/envelope`).
+
+## Architecture (do not break)
+
+```
+integrations/fastmcp.py, integrations/langchain.py   # thin adapters only
+        │ call public core APIs
+        ▼
+core: init, context helpers, capture/tool_call, wrap, client, transport, scope, events
+```
+
+1. **Core is framework-agnostic.** `src/erato_mcp/` (except `integrations/`) must not import FastMCP or LangChain.
+2. **Adapters are thin.** No transport, sampling, or envelope logic in adapters — only map framework hooks onto core APIs.
+3. **Public surface** is re-exported from `erato_mcp/__init__.py` / `api.py`. Prefer extending those over inventing parallel APIs.
+4. **Default intent param name is `__context`.** If that name is already in the tool schema, inject bumps to `__context_2`, `_3`, … and stamps `x-erato-context-param`. Configurable via `context_param` / `enable_tool_call_context`. Stored on events as `context` (+ `context_missing`). Adapters must extract using the resolved/cached name, not only the client default.
+5. **Never fail the tool path.** Capture/transport errors must be swallowed (debug-logged). Missing DSN → no-op client.
+
+## Layout
+
+| Path | Role |
+|------|------|
+| `src/erato_mcp/context.py` | `choose_context_param` / `inject_context_schema` / `extract_context` |
+| `src/erato_mcp/capture.py` | `tool_call` context manager, `capture_tool_call` |
+| `src/erato_mcp/wrap.py` | `wrap_callable` / `@track` |
+| `src/erato_mcp/client.py` | `init`, sampling, `before_send` |
+| `src/erato_mcp/transport.py` | Background queue + batched HTTP |
+| `src/erato_mcp/integrations/fastmcp.py` | Server middleware |
+| `src/erato_mcp/integrations/langchain.py` | Client `BaseTool` wrapper |
+| `tests/test_core_api.py` | Core only — no FastMCP/LangChain imports |
+| `tests/test_fastmcp.py` | Optional FastMCP extra |
+
+## Setup
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -e ".[test]"
+# adapters when needed:
+pip install -e ".[test,fastmcp,langchain]"
+```
+
+Requires Python `>=3.11`.
+
+## Tests
+
+```bash
+# Core always
+pytest tests/test_core_api.py
+
+# All installed extras
+pytest
+
+# Build check
+python -m build
+```
+
+- Add/update tests for behavior you change.
+- Do not import FastMCP/LangChain in `tests/test_core_api.py`.
+- Prefer `Tool.input_schema` over deprecated `inputSchema` when touching FastMCP.
+
+## Code conventions
+
+- Type hints on public APIs; keep dataclasses/`ToolCallEvent` JSON-serializable via `to_dict()`.
+- Absolute imports: `from erato_mcp...` (not relative for public modules).
+- Privacy defaults: args/results **off**; `context`, timing, errors on.
+- DSN format: `https://<public_key>@<host>/api/mcp-analytics/<project_slug>` → posts to `/api/mcp-analytics/envelope`.
+
+## Security / PII
+
+- Never log secrets, raw credentials, or full tool args/results by default.
+- Server-side ingest also strips `arguments_preview` / `result_preview`; do not rely on the SDK alone.
+- `before_send` may drop or redact events — preserve that hook.
+
+## Publishing
+
+See `PUBLISH.md`. Version lives in `pyproject.toml` and `__version__` in `erato_mcp/__init__.py` (keep in sync). Tag `v*` triggers GitHub Actions publish when the remote is configured.
+
+## Out of scope here
+
+- Erato Expert Web ingest/UI (`eratoexpertweb`)
+- Agents framework wiring (`erato-ai-agents-framework`)
+- TypeScript / other language SDKs (separate repos, e.g. `erato-mcp-js`)

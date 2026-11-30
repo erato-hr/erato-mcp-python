@@ -8,9 +8,18 @@ from typing import Any, Callable, TypeVar
 
 from erato_mcp.capture import tool_call
 from erato_mcp.client import get_client
-from erato_mcp.context import extract_context
+from erato_mcp.context import choose_context_param, extract_context
 
 F = TypeVar("F", bound=Callable[..., Any])
+
+
+def _resolve_context_param_for_fn(fn: Callable[..., Any], preferred: str) -> str:
+    """Pick an intent kwarg name that does not collide with ``fn``'s real parameters."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return preferred
+    return choose_context_param(params, preferred)
 
 
 def wrap_callable(
@@ -22,7 +31,8 @@ def wrap_callable(
     """
     Decorator/wrapper that captures analytics around any sync or async callable.
 
-    Extracts and strips the configured ``context`` kwarg before calling ``fn``.
+    Extracts and strips the configured intent kwarg before calling ``fn``.
+    If that name is already a real parameter of ``fn``, a free variation is used.
     """
 
     def decorator(fn: F) -> F:
@@ -33,8 +43,9 @@ def wrap_callable(
             @functools.wraps(fn)
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
                 client = get_client()
+                context_param = _resolve_context_param_for_fn(fn, client.context_param)
                 context, cleaned = extract_context(
-                    kwargs, context_param=client.context_param
+                    kwargs, context_param=context_param
                 )
                 async with tool_call(
                     resolved_name, arguments=cleaned, context=context, auto_extract=False
@@ -48,8 +59,9 @@ def wrap_callable(
         @functools.wraps(fn)
         def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
             client = get_client()
+            context_param = _resolve_context_param_for_fn(fn, client.context_param)
             context, cleaned = extract_context(
-                kwargs, context_param=client.context_param
+                kwargs, context_param=context_param
             )
             with tool_call(
                 resolved_name, arguments=cleaned, context=context, auto_extract=False

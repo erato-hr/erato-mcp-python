@@ -48,6 +48,15 @@ class Client:
         self.include_arguments = include_arguments
         self.include_result_preview = include_result_preview
         self.active = active
+        self._tool_context_params: dict[str, str] = {}
+
+    def set_tool_context_param(self, tool_name: str, context_param: str) -> None:
+        """Remember the intent arg name chosen for ``tool_name`` at schema inject time."""
+        self._tool_context_params[tool_name] = context_param
+
+    def get_tool_context_param(self, tool_name: str) -> str:
+        """Return the cached intent arg name for ``tool_name``, else ``self.context_param``."""
+        return self._tool_context_params.get(tool_name, self.context_param)
 
     def capture_event(self, event: ToolCallEvent) -> None:
         if not self.active:
