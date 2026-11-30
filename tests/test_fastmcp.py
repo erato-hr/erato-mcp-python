@@ -41,7 +41,7 @@ async def test_middleware_injects_context_and_captures():
 
     async with Client(mcp) as c:
         tools = await c.list_tools()
-        schema = tools[0].inputSchema
+        schema = getattr(tools[0], "input_schema", None) or tools[0].inputSchema
         assert "context" in schema["properties"]
         assert "context" in schema.get("required", [])
         result = await c.call_tool(
