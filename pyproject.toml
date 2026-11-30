@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=70", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "erato-mcp"
+version = "0.1.0"
+description = "Erato MCP analytics SDK — Sentry-style tool-call observability with agent intent (context) capture."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Erato", email = "dev@erato.hr" }]
+keywords = ["mcp", "analytics", "observability", "fastmcp", "langchain"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "License :: OSI Approved :: MIT License",
+  "Typing :: Typed",
+]
+dependencies = [
+  "httpx>=0.27,<1",
+]
+
+[project.optional-dependencies]
+fastmcp = ["fastmcp>=2.9"]
+langchain = ["langchain-core>=0.3"]
+test = [
+  "pytest>=8,<9",
+  "pytest-asyncio>=0.24,<1",
+  "respx>=0.21,<1",
+]
+dev = [
+  "erato-mcp[test,fastmcp,langchain]",
+]
+
+[project.urls]
+Homepage = "https://github.com/erato-hr/erato-mcp-python"
+Repository = "https://github.com/erato-hr/erato-mcp-python"
+Issues = "https://github.com/erato-hr/erato-mcp-python/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["erato_mcp*"]
+exclude = ["tests*"]
+
+[tool.setuptools.package-data]
+erato_mcp = ["py.typed"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+testpaths = ["tests"]
+asyncio_mode = "auto"
