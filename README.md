@@ -90,33 +90,46 @@ tracked_tool = track_tool(original_tool, server_id="external-crm")
 
 ### DSN and environment variables
 
-> **Note:** The analytics ingest endpoint is coming soon and not yet available in Erato Expert Web.
-
-The DSN format is:
+Each Erato tenant has its own Expert Web instance at `https://<tenant>.expert.erato.hr`. The DSN format is:
 
 ```
 https://<public_key>@<tenant>.expert.erato.hr/api/mcp-analytics/<project_slug>
 ```
 
-Where `<tenant>` is your account username on the Erato platform (same as in your Erato Expert Web address, e.g., `acme.expert.erato.hr`).
+- `<tenant>` — Your account username on the Erato platform (same as in your EEW URL)
+- `<project_slug>` — The project slug in Erato Expert Web
+- `<public_key>` — Ingest key from your project's MCP analytics settings in EEW (shown once at creation)
 
-Pass it directly or set `ERATO_MCP_DSN`:
+**Production example:**
 
 ```bash
-export ERATO_MCP_DSN="https://pk_abc123@acme.expert.erato.hr/api/mcp-analytics/my-bot"
-export ERATO_MCP_SERVER_NAME="my-mcp-server"
+export ERATO_MCP_DSN="https://pk_live_a1b2c3d4e5f6@acme.expert.erato.hr/api/mcp-analytics/support-bot"
+export ERATO_MCP_SERVER_NAME="support-mcp-server"
 export ERATO_MCP_ENVIRONMENT="production"
+```
+
+```python
+from erato_mcp import init
+
+init()  # Reads from environment
+```
+
+**Local development example (http + custom port):**
+
+```bash
+export ERATO_MCP_DSN="http://pk_dev_xyz789@acme.lvh.me:3000/api/mcp-analytics/support-bot"
+export ERATO_MCP_ENVIRONMENT="development"
 export ERATO_MCP_DEBUG="1"  # Enable verbose logging
 ```
 
-Then call `init()` with no arguments. Explicit arguments override environment variables:
+Explicit arguments override environment variables:
 
 ```python
 init(
-    dsn="https://pk_abc@acme.expert.erato.hr/api/mcp-analytics/my-bot",  # Overrides ERATO_MCP_DSN
-    server_name="my-server",        # Overrides ERATO_MCP_SERVER_NAME  
-    environment="staging",          # Overrides ERATO_MCP_ENVIRONMENT (default: "production")
-    debug=True,                     # Overrides ERATO_MCP_DEBUG
+    dsn="https://pk_live_a1b2c3d4e5f6@acme.expert.erato.hr/api/mcp-analytics/support-bot",
+    server_name="support-mcp-server",
+    environment="production",
+    debug=False,
 )
 ```
 
@@ -168,7 +181,49 @@ wrapped = wrap_callable(some_function, name="helper")
 result = add(a=1, b=2, __context="adding user's cart total")
 ```
 
-## Advanced: Manual MCP hooks
+## Advanced
+
+### How it works (wire contract)
+
+Events are batched and posted to the ingest endpoint:
+
+```
+POST <scheme>://<host>/api/mcp-analytics/envelope
+Authorization: Bearer <public_key>
+Content-Type: application/json
+```
+
+**Envelope payload:**
+```json
+{
+  "sdk": {"name": "erato-mcp", "version": "0.1.1"},
+  "server": {"id": "...", "name": "...", "project_slug": "..."},
+  "sent_at": "2026-12-01T17:00:00.123Z",
+  "events": [
+    {
+      "action": "MCP_TOOL_CALL",
+      "tool_name": "search",
+      "ok": true,
+      "duration_ms": 42.5,
+      "context": "user asked about recent orders",
+      "context_missing": false,
+      "@timestamp": "2026-12-01T17:00:00.100Z",
+      "event_id": "uuid",
+      "server_id": "...",
+      "environment": "production",
+      "arguments_digest": "sha256-prefix",
+      "sdk_name": "erato-mcp",
+      "sdk_version": "0.1.1"
+    }
+  ]
+}
+```
+
+**Server-side processing:**
+- `arguments_preview` and `result_preview` are stripped by the ingest endpoint (privacy by contract)
+- Only `arguments_digest` (SHA-256 prefix) is retained for deduplication
+
+### Manual MCP hooks
 
 If you're not using FastMCP or LangChain, integrate at the tool call boundary:
 
@@ -215,9 +270,26 @@ from erato_mcp.client import get_client
 
 ## Troubleshooting
 
+**Enable debug logging first:**
+```bash
+export ERATO_MCP_DEBUG=1
+```
+or
+```python
+init(debug=True)
+```
+
+**Common errors:**
+
+| Issue | Cause | Fix |
+|-------|-------|-----|
+| `404 Not Found` on ingest | Wrong tenant hostname in DSN | Verify `<tenant>.expert.erato.hr` matches your EEW URL |
+| `401 Unauthorized` | Wrong or expired public key | Regenerate key in your project's MCP analytics settings |
+| SDK is silent (no logs) | Missing or invalid DSN | Check `ERATO_MCP_DSN` format and enable debug mode |
+| `EratoDSNError: Invalid DSN` | Malformed DSN passed to `init(dsn=...)` | Use `https://<key>@<tenant>.expert.erato.hr/api/mcp-analytics/<slug>` |
+
 **SDK seems inactive (no events sent):**
-- Set `debug=True` in `init()` or `export ERATO_MCP_DEBUG=1` to see detailed logs
-- Verify your DSN format: `https://<key>@<host>/api/mcp-analytics/<project>`
+- Verify your DSN format: `https://<key>@<tenant>.expert.erato.hr/api/mcp-analytics/<project>`
 - Check that `init()` is called before creating tools/middleware
 - Look for `"erato_mcp init: DSN parsed successfully"` in logs (debug mode)
 
@@ -227,6 +299,7 @@ from erato_mcp.client import get_client
 
 **Events not appearing in Erato Expert Web:**
 - Enable debug mode and check for HTTP errors in logs
+- Verify the tenant hostname matches your EEW instance
 - Check `sample_rate` (default 1.0 sends everything)
 - Ensure `before_send` callback isn't dropping events
 
