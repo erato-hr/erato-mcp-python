@@ -215,6 +215,24 @@ def test_version_export():
     assert erato_mcp.__version__ == "0.1.1"
 
 
+def test_sdk_version_in_events():
+    """Verify ToolCallEvent and Envelope use dynamic version from package."""
+    from erato_mcp.events import Envelope, ToolCallEvent
+
+    event = ToolCallEvent(tool_name="test", ok=True, duration_ms=100.0)
+    assert event.sdk_version == "0.1.1"
+
+    envelope = Envelope(events=[event])
+    assert envelope.sdk["version"] == "0.1.1"
+
+    # Verify it's in the serialized output
+    event_dict = event.to_dict()
+    assert event_dict["sdk_version"] == "0.1.1"
+
+    envelope_dict = envelope.to_dict()
+    assert envelope_dict["sdk"]["version"] == "0.1.1"
+
+
 def test_init_reads_dsn_from_environment(monkeypatch):
     monkeypatch.setenv("ERATO_MCP_DSN", "https://pk_test@eew.local/api/mcp-analytics/test")
     client = init()

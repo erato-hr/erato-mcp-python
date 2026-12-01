@@ -19,7 +19,7 @@ logger = logging.getLogger("erato_mcp.transport")
 
 def parse_dsn(dsn: str) -> tuple[str, str, str]:
     """
-    Parse ``https://<public_key>@<host>/api/mcp-analytics/<project_slug>``.
+    Parse ``https://<public_key>@<tenant>.expert.erato.hr/api/mcp-analytics/<project_slug>``.
 
     Returns ``(public_key, envelope_url, project_slug)``.
     """

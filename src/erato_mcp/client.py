@@ -156,7 +156,8 @@ def init(
 
     Args:
         dsn: Ingest URL with embedded public key (overrides ERATO_MCP_DSN env var).
-            Format: ``https://<public_key>@<eew-host>/api/mcp-analytics/<project_slug>``
+            Format: ``https://<public_key>@<tenant>.expert.erato.hr/api/mcp-analytics/<project_slug>``
+            where <tenant> is your Erato account username.
         api_key: Public key (alternative to DSN; requires ``endpoint``).
         endpoint: Ingest endpoint URL (alternative to DSN; requires ``api_key``).
         server_name: MCP server identifier (overrides ERATO_MCP_SERVER_NAME).

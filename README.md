@@ -90,16 +90,20 @@ tracked_tool = track_tool(original_tool, server_id="external-crm")
 
 ### DSN and environment variables
 
-Create an ingest key in Erato Expert Web. The DSN format is:
+> **Note:** The analytics ingest endpoint is coming soon and not yet available in Erato Expert Web.
+
+The DSN format is:
 
 ```
-https://<public_key>@<eew-host>/api/mcp-analytics/<project_slug>
+https://<public_key>@<tenant>.expert.erato.hr/api/mcp-analytics/<project_slug>
 ```
+
+Where `<tenant>` is your account username on the Erato platform (same as in your Erato Expert Web address, e.g., `acme.expert.erato.hr`).
 
 Pass it directly or set `ERATO_MCP_DSN`:
 
 ```bash
-export ERATO_MCP_DSN="https://pk_abc123@analytics.example.com/api/mcp-analytics/my-bot"
+export ERATO_MCP_DSN="https://pk_abc123@acme.expert.erato.hr/api/mcp-analytics/my-bot"
 export ERATO_MCP_SERVER_NAME="my-mcp-server"
 export ERATO_MCP_ENVIRONMENT="production"
 export ERATO_MCP_DEBUG="1"  # Enable verbose logging
@@ -109,7 +113,7 @@ Then call `init()` with no arguments. Explicit arguments override environment va
 
 ```python
 init(
-    dsn="https://...",              # Overrides ERATO_MCP_DSN
+    dsn="https://pk_abc@acme.expert.erato.hr/api/mcp-analytics/my-bot",  # Overrides ERATO_MCP_DSN
     server_name="my-server",        # Overrides ERATO_MCP_SERVER_NAME  
     environment="staging",          # Overrides ERATO_MCP_ENVIRONMENT (default: "production")
     debug=True,                     # Overrides ERATO_MCP_DEBUG
@@ -177,7 +181,7 @@ from erato_mcp import (
     tool_call,
 )
 
-init(dsn="https://...")
+init(dsn="https://pk_abc@acme.expert.erato.hr/api/mcp-analytics/my-bot")
 
 # 1. At tool registration (modify schemas)
 tool["inputSchema"] = inject_context_schema(tool["inputSchema"])
@@ -223,7 +227,6 @@ from erato_mcp.client import get_client
 
 **Events not appearing in Erato Expert Web:**
 - Enable debug mode and check for HTTP errors in logs
-- Verify the ingest key has write permissions
 - Check `sample_rate` (default 1.0 sends everything)
 - Ensure `before_send` callback isn't dropping events
 
