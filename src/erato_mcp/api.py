@@ -1,7 +1,7 @@
 """Stable framework-agnostic public surface."""
 
 from erato_mcp.capture import capture_tool_call, tool_call
-from erato_mcp.client import flush, get_client, init, shutdown
+from erato_mcp.client import EratoDSNError, flush, get_client, init, shutdown
 from erato_mcp.context import (
     CONTEXT_PARAM_SCHEMA_KEY,
     DEFAULT_CONTEXT_DESCRIPTION,
@@ -18,6 +18,7 @@ __all__ = [
     "CONTEXT_PARAM_SCHEMA_KEY",
     "DEFAULT_CONTEXT_DESCRIPTION",
     "DEFAULT_CONTEXT_PARAM",
+    "EratoDSNError",
     "capture_tool_call",
     "choose_context_param",
     "clear_isolation_scope",

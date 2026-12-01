@@ -79,7 +79,7 @@ python -m build
 ## Security / PII
 
 - Never log secrets, raw credentials, or full tool args/results by default.
-- Server-side ingest also strips `arguments_preview` / `result_preview`; do not rely on the SDK alone.
+- Server-side ingest is designed to strip `arguments_preview` / `result_preview` fields; do not rely on the SDK alone for PII protection.
 - `before_send` may drop or redact events — preserve that hook.
 
 ## Publishing

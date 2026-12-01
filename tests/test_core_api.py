@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import os
+
 import erato_mcp
 from erato_mcp import (
-    CONTEXT_PARAM_SCHEMA_KEY,
-    DEFAULT_CONTEXT_PARAM,
-    choose_context_param,
+    EratoDSNError,
     extract_context,
     get_injected_context_param,
     init,
@@ -15,6 +15,7 @@ from erato_mcp import (
     wrap_callable,
 )
 from erato_mcp.client import get_client
+from erato_mcp.context import CONTEXT_PARAM_SCHEMA_KEY, DEFAULT_CONTEXT_PARAM, choose_context_param
 from erato_mcp.events import ToolCallEvent
 from erato_mcp.transport import NoOpTransport, parse_dsn
 
@@ -211,4 +212,113 @@ def test_wrap_callable_avoids_signature_collision():
 
 
 def test_version_export():
-    assert erato_mcp.__version__ == "0.1.0"
+    assert erato_mcp.__version__ == "0.1.1"
+
+
+def test_sdk_version_in_events():
+    """Verify ToolCallEvent and Envelope use dynamic version from package."""
+    from erato_mcp.events import Envelope, ToolCallEvent
+
+    event = ToolCallEvent(tool_name="test", ok=True, duration_ms=100.0)
+    assert event.sdk_version == "0.1.1"
+
+    envelope = Envelope(events=[event])
+    assert envelope.sdk["version"] == "0.1.1"
+
+    # Verify it's in the serialized output
+    event_dict = event.to_dict()
+    assert event_dict["sdk_version"] == "0.1.1"
+
+    envelope_dict = envelope.to_dict()
+    assert envelope_dict["sdk"]["version"] == "0.1.1"
+
+
+def test_init_reads_dsn_from_environment(monkeypatch):
+    monkeypatch.setenv("ERATO_MCP_DSN", "https://pk_test@eew.local/api/mcp-analytics/test")
+    client = init()
+    assert client.active is True
+    assert client.transport._endpoint == "https://eew.local/api/mcp-analytics/envelope"
+
+
+def test_init_explicit_dsn_overrides_environment(monkeypatch):
+    monkeypatch.setenv("ERATO_MCP_DSN", "https://pk_env@eew.local/api/mcp-analytics/env")
+    client = init(dsn="https://pk_arg@eew.local/api/mcp-analytics/arg")
+    assert client.active is True
+    assert client.transport._server_info["project_slug"] == "arg"
+
+
+def test_init_reads_server_name_from_environment(monkeypatch):
+    monkeypatch.setenv("ERATO_MCP_SERVER_NAME", "env-server")
+    client = init(dsn="https://pk@eew.local/api/mcp-analytics/test")
+    scope = get_client().transport._server_info
+    assert scope["name"] == "env-server"
+
+
+def test_init_reads_environment_from_environment_var(monkeypatch):
+    monkeypatch.setenv("ERATO_MCP_ENVIRONMENT", "staging")
+    init(dsn="https://pk@eew.local/api/mcp-analytics/test")
+    from erato_mcp.scope import get_scope
+
+    scope = get_scope()
+    assert scope.environment == "staging"
+
+
+def test_init_explicit_invalid_dsn_raises_error():
+    try:
+        init(dsn="invalid-no-scheme")
+        assert False, "Should have raised EratoDSNError"
+    except EratoDSNError as e:
+        assert "Invalid DSN" in str(e)
+
+
+def test_init_environment_invalid_dsn_logs_warning(monkeypatch, caplog):
+    monkeypatch.setenv("ERATO_MCP_DSN", "not-a-valid-dsn")
+    client = init()
+    assert client.active is False
+    assert any("invalid DSN from environment" in rec.message for rec in caplog.records)
+
+
+def test_init_no_dsn_becomes_noop():
+    client = init()
+    assert client.active is False
+    assert isinstance(client.transport, NoOpTransport)
+
+
+def test_init_debug_enables_verbose_logging(monkeypatch, caplog):
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    client = init(dsn="https://pk@eew.local/api/mcp-analytics/test", debug=True)
+    assert client.active is True
+    assert any("DSN parsed successfully" in rec.message for rec in caplog.records)
+
+
+def test_init_debug_from_environment(monkeypatch, caplog):
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setenv("ERATO_MCP_DEBUG", "1")
+    init(dsn="https://pk@eew.local/api/mcp-analytics/test")
+    assert any("DSN parsed successfully" in rec.message for rec in caplog.records)
+
+
+def test_narrowed_public_api():
+    """Verify internal symbols moved to submodules."""
+    import erato_mcp
+
+    # Core user-facing API should be in top-level
+    assert hasattr(erato_mcp, "init")
+    assert hasattr(erato_mcp, "tool_call")
+    assert hasattr(erato_mcp, "EratoDSNError")
+
+    # Advanced/internal should still be importable from submodules
+    from erato_mcp.client import get_client
+    from erato_mcp.context import CONTEXT_PARAM_SCHEMA_KEY, choose_context_param
+    from erato_mcp.scope import clear_isolation_scope, get_scope, push_scope
+
+    assert get_client is not None
+    assert choose_context_param is not None
+    assert CONTEXT_PARAM_SCHEMA_KEY is not None
+    assert clear_isolation_scope is not None
+    assert get_scope is not None
+    assert push_scope is not None

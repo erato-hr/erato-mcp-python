@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import random
 from typing import Any, Callable
 
@@ -17,6 +18,12 @@ from erato_mcp.scope import Scope, configure_scope, get_scope
 from erato_mcp.transport import NoOpTransport, Transport, parse_dsn
 
 logger = logging.getLogger("erato_mcp.client")
+
+
+class EratoDSNError(ValueError):
+    """Raised when an explicitly provided DSN is invalid."""
+
+    pass
 
 BeforeSend = Callable[[ToolCallEvent], ToolCallEvent | None]
 
@@ -130,7 +137,7 @@ def init(
     endpoint: str | None = None,
     server_name: str | None = None,
     server_id: str | None = None,
-    environment: str = "production",
+    environment: str | None = None,
     sample_rate: float = 1.0,
     before_send: BeforeSend | None = None,
     enable_tool_call_context: bool = True,
@@ -141,27 +148,78 @@ def init(
     include_result_preview: bool = False,
     transport_queue_size: int = 100,
     flush_interval_ms: int = 1000,
+    debug: bool = False,
     **_ignored: Any,
 ) -> Client:
     """
     Configure the global analytics client.
 
-    Prefer ``dsn=https://<public_key>@<eew-host>/api/mcp-analytics/<project_slug>``.
-    Alternatively pass ``api_key`` + ``endpoint``.
+    Args:
+        dsn: Ingest URL with embedded public key (overrides ERATO_MCP_DSN env var).
+            Format: ``https://<public_key>@<tenant>.expert.erato.hr/api/mcp-analytics/<project_slug>``
+            where <tenant> is your Erato account username.
+        api_key: Public key (alternative to DSN; requires ``endpoint``).
+        endpoint: Ingest endpoint URL (alternative to DSN; requires ``api_key``).
+        server_name: MCP server identifier (overrides ERATO_MCP_SERVER_NAME).
+        server_id: Legacy alias for ``server_name``.
+        environment: Deployment environment (overrides ERATO_MCP_ENVIRONMENT; default "production").
+        sample_rate: Fraction of events to send (0.0 to 1.0).
+        before_send: Callback to redact or drop events before sending.
+        enable_tool_call_context: Whether to inject ``__context`` into tool schemas.
+        context_param: Intent argument name (default "__context").
+        custom_context_description: Description for the injected parameter.
+        context_required: Whether the intent argument is required.
+        include_arguments: Include tool arguments in events (privacy: off by default).
+        include_result_preview: Include tool result preview in events (off by default).
+        transport_queue_size: Max queued events before dropping.
+        flush_interval_ms: Batch flush interval in milliseconds.
+        debug: Enable verbose init and ingest logging (overrides ERATO_MCP_DEBUG).
+
+    Returns:
+        The configured global Client instance.
+
+    Raises:
+        EratoDSNError: If an explicitly provided DSN is invalid.
     """
     global _client
+
+    # Read from environment if not explicitly passed
+    resolved_dsn = dsn or os.environ.get("ERATO_MCP_DSN")
+    resolved_server_name = server_name or os.environ.get("ERATO_MCP_SERVER_NAME")
+    resolved_environment = environment or os.environ.get("ERATO_MCP_ENVIRONMENT", "production")
+    debug_enabled = debug or os.environ.get("ERATO_MCP_DEBUG", "").lower() in ("1", "true", "yes")
+
+    if debug_enabled:
+        logger.setLevel(logging.DEBUG)
+        logger.addHandler(logging.StreamHandler())
 
     resolved_key = api_key
     resolved_endpoint = endpoint
     project_slug = None
-    if dsn:
+
+    # Explicit DSN argument was passed - raise on error
+    dsn_explicit = dsn is not None
+    if resolved_dsn:
         try:
-            resolved_key, resolved_endpoint, project_slug = parse_dsn(dsn)
-        except Exception:
-            logger.warning("erato_mcp init: invalid DSN; SDK disabled")
-            resolved_key = None
+            resolved_key, resolved_endpoint, project_slug = parse_dsn(resolved_dsn)
+            if debug_enabled:
+                logger.info(
+                    "erato_mcp init: DSN parsed successfully (source=%s, project=%s)",
+                    "argument" if dsn_explicit else "environment",
+                    project_slug,
+                )
+        except Exception as exc:
+            if dsn_explicit:
+                raise EratoDSNError(f"Invalid DSN: {exc}") from exc
+            else:
+                logger.warning("erato_mcp init: invalid DSN from environment; SDK disabled")
+                resolved_key = None
 
     active = bool(resolved_key and resolved_endpoint)
+    if not active:
+        if debug_enabled or (resolved_dsn is None and dsn is None):
+            logger.info("erato_mcp init: no DSN configured; SDK is a no-op")
+
     if active:
         assert resolved_key is not None and resolved_endpoint is not None
         transport: Transport = Transport(
@@ -170,18 +228,26 @@ def init(
             queue_size=transport_queue_size,
             flush_interval_ms=flush_interval_ms,
             server_info={
-                "id": server_id or server_name,
-                "name": server_name or server_id,
+                "id": server_id or resolved_server_name,
+                "name": resolved_server_name or server_id,
                 "project_slug": project_slug,
             },
+            debug=debug_enabled,
         )
+        if debug_enabled:
+            logger.info(
+                "erato_mcp init: transport started (endpoint=%s, server=%s, env=%s)",
+                resolved_endpoint,
+                resolved_server_name or server_id,
+                resolved_environment,
+            )
     else:
         transport = NoOpTransport()
 
     configure_scope(
-        server_id=server_id or server_name,
-        server_name=server_name or server_id,
-        environment=environment,
+        server_id=server_id or resolved_server_name,
+        server_name=resolved_server_name or server_id,
+        environment=resolved_environment,
     )
 
     client = Client(
