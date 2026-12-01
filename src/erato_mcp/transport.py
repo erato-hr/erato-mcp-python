@@ -57,6 +57,7 @@ class Transport:
         timeout_s: float = 5.0,
         server_info: dict[str, Any] | None = None,
         http_client: httpx.Client | None = None,
+        debug: bool = False,
     ) -> None:
         self._endpoint = endpoint
         self._api_key = api_key
@@ -73,6 +74,7 @@ class Transport:
         )
         self._dropped = 0
         self._started = False
+        self._debug = debug
 
     def start(self) -> None:
         if self._started:
@@ -154,13 +156,21 @@ class Transport:
                 },
             )
             if response.status_code >= 400:
-                logger.debug(
+                log_fn = logger.warning if self._debug else logger.debug
+                log_fn(
                     "erato_mcp ingest failed status=%s body=%s",
                     response.status_code,
                     response.text[:200],
                 )
-        except Exception:
-            logger.debug("erato_mcp ingest request failed", exc_info=True)
+            elif self._debug:
+                logger.info(
+                    "erato_mcp ingest successful: %d events (status=%s)",
+                    len(events),
+                    response.status_code,
+                )
+        except Exception as exc:
+            log_fn = logger.warning if self._debug else logger.debug
+            log_fn("erato_mcp ingest request failed: %s", exc, exc_info=self._debug)
 
 
 class NoOpTransport(Transport):
