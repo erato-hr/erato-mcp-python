@@ -6,7 +6,7 @@ import pytest
 
 pytest.importorskip("fastmcp")
 
-from erato_mcp import init
+from erato_mcp import ANALYTICS_SOURCE_PARAM, CLIENT_ANALYTICS_SOURCE, init
 from erato_mcp.client import get_client
 from erato_mcp.events import ToolCallEvent
 from erato_mcp.integrations.fastmcp import EratoAnalyticsMiddleware
@@ -98,3 +98,72 @@ async def test_middleware_bumps_param_when_tool_owns_dunder_context():
     assert len(captured) == 1
     assert captured[0].context == "agent intent"
     assert captured[0].ok is True
+
+
+@pytest.mark.asyncio
+async def test_middleware_skips_capture_when_client_marker_present():
+    init(server_name="pytest-fastmcp-prefer-client")
+    client = get_client()
+    client.active = True
+    captured: list[ToolCallEvent] = []
+
+    class Capturing(NoOpTransport):
+        def capture(self, event: ToolCallEvent) -> None:
+            captured.append(event)
+
+    client.transport = Capturing()
+
+    mcp = FastMCP("pytest-fastmcp-prefer-client")
+
+    @mcp.tool
+    def echo(text: str) -> str:
+        """Echo text."""
+        return text
+
+    mcp.add_middleware(EratoAnalyticsMiddleware())
+
+    async with Client(mcp) as c:
+        result = await c.call_tool(
+            "echo",
+            {
+                "text": "hi",
+                "__context": "would be unused on server",
+                ANALYTICS_SOURCE_PARAM: CLIENT_ANALYTICS_SOURCE,
+            },
+        )
+        assert not result.is_error
+
+    assert captured == []
+
+
+@pytest.mark.asyncio
+async def test_middleware_still_captures_without_client_marker():
+    init(server_name="pytest-fastmcp-server-only")
+    client = get_client()
+    client.active = True
+    captured: list[ToolCallEvent] = []
+
+    class Capturing(NoOpTransport):
+        def capture(self, event: ToolCallEvent) -> None:
+            captured.append(event)
+
+    client.transport = Capturing()
+
+    mcp = FastMCP("pytest-fastmcp-server-only")
+
+    @mcp.tool
+    def echo(text: str) -> str:
+        """Echo text."""
+        return text
+
+    mcp.add_middleware(EratoAnalyticsMiddleware())
+
+    async with Client(mcp) as c:
+        await c.list_tools()
+        result = await c.call_tool(
+            "echo", {"text": "hi", "__context": "server dogfood"}
+        )
+        assert not result.is_error
+
+    assert len(captured) == 1
+    assert captured[0].context == "server dogfood"

@@ -1,13 +1,18 @@
 """Erato MCP analytics SDK — framework-agnostic core."""
 
 from erato_mcp.api import (
+    ANALYTICS_SOURCE_PARAM,
+    CLIENT_ANALYTICS_SOURCE,
     CONTEXT_PARAM_SCHEMA_KEY,
     DEFAULT_CONTEXT_DESCRIPTION,
     DEFAULT_CONTEXT_PARAM,
+    EratoDSNError,
+    attach_client_analytics_marker,
     capture_tool_call,
     choose_context_param,
     clear_isolation_scope,
     configure_scope,
+    extract_analytics_source,
     extract_context,
     flush,
     get_client,
@@ -22,17 +27,22 @@ from erato_mcp.api import (
     wrap_callable,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.4"
 
 __all__ = [
+    "ANALYTICS_SOURCE_PARAM",
+    "CLIENT_ANALYTICS_SOURCE",
     "CONTEXT_PARAM_SCHEMA_KEY",
     "DEFAULT_CONTEXT_DESCRIPTION",
     "DEFAULT_CONTEXT_PARAM",
+    "EratoDSNError",
     "__version__",
+    "attach_client_analytics_marker",
     "capture_tool_call",
     "choose_context_param",
     "clear_isolation_scope",
     "configure_scope",
+    "extract_analytics_source",
     "extract_context",
     "flush",
     "get_client",

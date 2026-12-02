@@ -24,7 +24,9 @@ core: init, context helpers, capture/tool_call, wrap, client, transport, scope, 
 2. **Adapters are thin.** No transport, sampling, or envelope logic in adapters — only map framework hooks onto core APIs.
 3. **Public surface** is re-exported from `erato_mcp/__init__.py` / `api.py`. Prefer extending those over inventing parallel APIs.
 4. **Default intent param name is `__context`.** If that name is already in the tool schema, inject bumps to `__context_2`, `_3`, … and stamps `x-erato-context-param`. Configurable via `context_param` / `enable_tool_call_context`. Stored on events as `context` (+ `context_missing`). Adapters must extract using the resolved/cached name, not only the client default.
-5. **Never fail the tool path.** Capture/transport errors must be swallowed (debug-logged). Missing DSN → no-op client.
+5. **Prefer client over server dogfood.** Active LangChain `track_tool` attaches `__erato_analytics=client` (not in tools/list). FastMCP middleware strips it and skips `capture_tool_call` when present so one call → one event.
+6. **Stamp agent/session at invoke.** `EratoTrackedTool` reads LangGraph `configurable.agent_id` and `thread_id` (or `session_id`) when the tool runs; optional `scope_resolver` / defaults fill gaps. Do not rely on wrap-time `push_scope` alone.
+7. **Never fail the tool path.** Capture/transport errors must be swallowed (debug-logged). Missing DSN → no-op client. `init()` also reads `ERATO_MCP_DSN` / `ERATO_MCP_SERVER_NAME` / `ERATO_MCP_ENVIRONMENT` / `ERATO_MCP_DEBUG`; explicit args override env. Explicit invalid DSN raises `EratoDSNError`; env/missing DSN stays no-op.
 
 ## Layout
 
@@ -74,12 +76,12 @@ python -m build
 - Type hints on public APIs; keep dataclasses/`ToolCallEvent` JSON-serializable via `to_dict()`.
 - Absolute imports: `from erato_mcp...` (not relative for public modules).
 - Privacy defaults: args/results **off**; `context`, timing, errors on.
-- DSN format: `https://<public_key>@<host>/api/mcp-analytics/<project_slug>` → posts to `/api/mcp-analytics/envelope`.
+- DSN format: `https://<public_key>@<host>/api/mcp-analytics` → posts to `/api/mcp-analytics/envelope`. Keys are tenant-scoped; partition analytics with `server_name` / `server_id`.
 
 ## Security / PII
 
 - Never log secrets, raw credentials, or full tool args/results by default.
-- Server-side ingest also strips `arguments_preview` / `result_preview`; do not rely on the SDK alone.
+- Server-side ingest is designed to strip `arguments_preview` / `result_preview` fields; do not rely on the SDK alone for PII protection.
 - `before_send` may drop or redact events — preserve that hook.
 
 ## Publishing

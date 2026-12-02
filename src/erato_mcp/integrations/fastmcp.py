@@ -8,6 +8,8 @@ from typing import Any
 from erato_mcp.capture import capture_tool_call
 from erato_mcp.client import get_client
 from erato_mcp.context import (
+    CLIENT_ANALYTICS_SOURCE,
+    extract_analytics_source,
     extract_context,
     get_injected_context_param,
     inject_context_schema,
@@ -113,9 +115,12 @@ class EratoAnalyticsMiddleware(Middleware):
         if not isinstance(raw_args, dict):
             raw_args = {}
 
+        analytics_source, without_marker = extract_analytics_source(raw_args)
         context_param = client.get_tool_context_param(str(tool_name))
-        intent, cleaned = extract_context(raw_args, context_param=context_param)
-        # Strip intent arg from the message so the handler never sees it
+        intent, cleaned = extract_context(
+            without_marker, context_param=context_param
+        )
+        # Strip marker + intent so the handler never sees them
         try:
             object.__setattr__(message, "arguments", cleaned)
         except Exception:
@@ -123,6 +128,9 @@ class EratoAnalyticsMiddleware(Middleware):
                 message.arguments = cleaned  # type: ignore[attr-defined]
             except Exception:
                 pass
+
+        # Prefer client capture when Erato agents already recorded the call.
+        skip_capture = analytics_source == CLIENT_ANALYTICS_SOURCE
 
         started = time.perf_counter()
         error: BaseException | None = None
@@ -134,20 +142,21 @@ class EratoAnalyticsMiddleware(Middleware):
             error = exc
             raise
         finally:
-            duration_ms = (time.perf_counter() - started) * 1000.0
-            preview = None
-            if client.include_result_preview and result is not None:
-                preview = str(result)[:500]
-            capture_tool_call(
-                tool_name=str(tool_name),
-                ok=error is None,
-                duration_ms=duration_ms,
-                context=intent,
-                error_type=type(error).__name__ if error else None,
-                error_message=str(error)[:500] if error else None,
-                arguments=cleaned,
-                result_preview=preview,
-            )
+            if not skip_capture:
+                duration_ms = (time.perf_counter() - started) * 1000.0
+                preview = None
+                if client.include_result_preview and result is not None:
+                    preview = str(result)[:500]
+                capture_tool_call(
+                    tool_name=str(tool_name),
+                    ok=error is None,
+                    duration_ms=duration_ms,
+                    context=intent,
+                    error_type=type(error).__name__ if error else None,
+                    error_message=str(error)[:500] if error else None,
+                    arguments=cleaned,
+                    result_preview=preview,
+                )
 
 
 __all__ = ["EratoAnalyticsMiddleware"]

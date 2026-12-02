@@ -17,11 +17,16 @@ from erato_mcp.events import Envelope, ToolCallEvent
 logger = logging.getLogger("erato_mcp.transport")
 
 
-def parse_dsn(dsn: str) -> tuple[str, str, str]:
+def parse_dsn(dsn: str) -> tuple[str, str]:
     """
-    Parse ``https://<public_key>@<host>/api/mcp-analytics/<project_slug>``.
+    Parse ``https://<public_key>@<tenant>.expert.erato.hr/api/mcp-analytics``.
 
-    Returns ``(public_key, envelope_url, project_slug)``.
+    Production hosts follow ``<tenant>.expert.erato.hr``; any host (including
+    local ``lvh.me`` with a custom port) is accepted. Legacy DSNs that end with
+    an extra path segment (old project slug) are accepted; the trailing segment
+    is ignored.
+
+    Returns ``(public_key, envelope_url)``.
     """
     parsed = urlparse(dsn)
     if not parsed.scheme or not parsed.hostname:
@@ -30,17 +35,16 @@ def parse_dsn(dsn: str) -> tuple[str, str, str]:
     if not public_key:
         raise ValueError("Invalid DSN: missing public key")
     path = (parsed.path or "").rstrip("/")
-    # Expected: /api/mcp-analytics/<project_slug>
     parts = [p for p in path.split("/") if p]
-    project_slug = parts[-1] if parts else ""
-    if not project_slug:
-        raise ValueError("Invalid DSN: missing project slug")
+    # Expected: /api/mcp-analytics  (optional legacy trailing segment ignored)
+    if len(parts) < 2 or parts[0] != "api" or parts[1] != "mcp-analytics":
+        raise ValueError("Invalid DSN: path must include /api/mcp-analytics")
     netloc = parsed.hostname
     if parsed.port:
         netloc = f"{netloc}:{parsed.port}"
     base = f"{parsed.scheme}://{netloc}"
     envelope_url = f"{base}/api/mcp-analytics/envelope"
-    return public_key, envelope_url, project_slug
+    return public_key, envelope_url
 
 
 class Transport:
@@ -57,6 +61,7 @@ class Transport:
         timeout_s: float = 5.0,
         server_info: dict[str, Any] | None = None,
         http_client: httpx.Client | None = None,
+        debug: bool = False,
     ) -> None:
         self._endpoint = endpoint
         self._api_key = api_key
@@ -73,6 +78,7 @@ class Transport:
         )
         self._dropped = 0
         self._started = False
+        self._debug = debug
 
     def start(self) -> None:
         if self._started:
@@ -154,13 +160,21 @@ class Transport:
                 },
             )
             if response.status_code >= 400:
-                logger.debug(
+                log_fn = logger.warning if self._debug else logger.debug
+                log_fn(
                     "erato_mcp ingest failed status=%s body=%s",
                     response.status_code,
                     response.text[:200],
                 )
-        except Exception:
-            logger.debug("erato_mcp ingest request failed", exc_info=True)
+            elif self._debug:
+                logger.info(
+                    "erato_mcp ingest successful: %d events (status=%s)",
+                    len(events),
+                    response.status_code,
+                )
+        except Exception as exc:
+            log_fn = logger.warning if self._debug else logger.debug
+            log_fn("erato_mcp ingest request failed: %s", exc, exc_info=self._debug)
 
 
 class NoOpTransport(Transport):
