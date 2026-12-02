@@ -86,10 +86,12 @@ class EratoTrackedTool(BaseTool):
         return await self._invoke_async(args=args, kwargs=kwargs, config=config)
 
     def _prepare(self, kwargs: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+        # Inactive client (no DSN): do not strip intent — leave it for server dogfood.
+        if not get_client().active:
+            return None, dict(kwargs)
         intent, cleaned = extract_context(kwargs, context_param=self.intent_param)
         # Prefer client capture: tell dogfooded servers to skip their event.
-        if get_client().active:
-            cleaned = attach_client_analytics_marker(cleaned)
+        cleaned = attach_client_analytics_marker(cleaned)
         return intent, cleaned
 
     def _analytics_tool_name(self) -> str:

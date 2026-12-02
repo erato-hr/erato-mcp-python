@@ -66,7 +66,8 @@ def test_track_tool_omits_marker_when_client_inactive():
     result = tracked.invoke({"text": "hi", "__context": "intent here"})
     assert result == "ok"
     assert ANALYTICS_SOURCE_PARAM not in seen
-    assert "__context" not in seen
+    # Inactive client must forward __context so server dogfood can capture it.
+    assert seen.get("__context") == "intent here"
 
 
 def test_track_tool_stamps_agent_and_session_at_invoke():
