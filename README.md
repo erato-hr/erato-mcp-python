@@ -86,7 +86,7 @@ original_tool = Tool(name="crm_search", func=lambda q: f"Results: {q}")
 tracked_tool = track_tool(original_tool, server_id="external-crm")
 ```
 
-When the LangChain client is **active** (valid DSN), it attaches `__erato_analytics=client` on the MCP call so a dogfooded FastMCP server **skips** its own capture — History keeps a single client-sourced event. Without an active client DSN, the marker is omitted and server dogfood still records events.
+When the LangChain client is **active** (valid DSN) **and** the MCP `tools/list` schema already includes Erato intent (`__context` from server dogfood), it attaches `__erato_analytics=client` so the server middleware **skips** its own capture. For plain MCP servers (no Erato middleware), the client still injects/strips `__context` for the model but does **not** send the marker — otherwise the tool handler would reject the unexpected argument.
 
 ## Configuration
 

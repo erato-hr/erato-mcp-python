@@ -66,6 +66,9 @@ class EratoTrackedTool(BaseTool):
     default_agent_id: str | None = None
     default_session_id: str | None = None
     scope_resolver: ScopeResolver | None = None
+    # Only when the MCP server already exposes Erato intent (dogfood middleware).
+    # Otherwise ``__erato_analytics`` would leak into the real tool call.
+    prefer_client_marker: bool = False
 
     model_config = {"arbitrary_types_allowed": True}
 
@@ -90,8 +93,10 @@ class EratoTrackedTool(BaseTool):
         if not get_client().active:
             return None, dict(kwargs)
         intent, cleaned = extract_context(kwargs, context_param=self.intent_param)
-        # Prefer client capture: tell dogfooded servers to skip their event.
-        cleaned = attach_client_analytics_marker(cleaned)
+        # Prefer-client marker only if the server runs Erato middleware (it strips
+        # the marker). Plain MCP servers would reject ``__erato_analytics``.
+        if self.prefer_client_marker:
+            cleaned = attach_client_analytics_marker(cleaned)
         return intent, cleaned
 
     def _analytics_tool_name(self) -> str:
@@ -250,12 +255,15 @@ def track_tool(
     client = get_client()
     schema = _schema_as_dict(tool)
     context_param = client.context_param
+    # True when tools/list already had Erato intent (server middleware present).
+    prefer_client_marker = False
     if client.enable_tool_call_context:
         props = schema.get("properties") or {}
         existing = get_injected_context_param(schema)
         if existing and existing in props:
             # Already stamped (same process / stamp survived transport).
             context_param = existing
+            prefer_client_marker = True
         elif client.context_param in props:
             # Server dogfood injects __context into tools/list; MCP transport often
             # drops x-erato-* extension keys. Reuse the preferred name — do not
@@ -263,7 +271,10 @@ def track_tool(
             context_param = client.context_param
             schema = deepcopy(schema)
             schema[CONTEXT_PARAM_SCHEMA_KEY] = context_param
+            prefer_client_marker = True
         else:
+            # Client-only: inject intent for the model; do not send the
+            # prefer-client marker (server would not strip it).
             schema = inject_context_schema(
                 schema,
                 context_param=client.context_param,
@@ -283,6 +294,7 @@ def track_tool(
         default_agent_id=agent_id,
         default_session_id=session_id,
         scope_resolver=scope_resolver,
+        prefer_client_marker=prefer_client_marker,
     )
 
 

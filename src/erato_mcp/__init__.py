@@ -27,7 +27,7 @@ from erato_mcp.api import (
     wrap_callable,
 )
 
-__version__ = "0.2.5"
+__version__ = "0.2.6"
 
 __all__ = [
     "ANALYTICS_SOURCE_PARAM",

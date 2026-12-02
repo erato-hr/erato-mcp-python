@@ -12,7 +12,8 @@ from erato_mcp.integrations.langchain import track_tool
 from langchain_core.tools import StructuredTool
 
 
-def test_track_tool_attaches_marker_when_client_active():
+def test_track_tool_omits_marker_for_plain_mcp_schema():
+    """Client-injected intent only — no server dogfood → no __erato_analytics."""
     init(server_name="pytest-langchain")
     client = get_client()
     client.active = True
@@ -31,6 +32,39 @@ def test_track_tool_attaches_marker_when_client_active():
             "type": "object",
             "properties": {"text": {"type": "string"}},
             "required": ["text"],
+        },
+    )
+    tracked = track_tool(inner, server_id="srv-1")
+    result = tracked.invoke({"text": "hi", "__context": "intent here"})
+    assert result == "ok"
+    assert seen.get("text") == "hi"
+    assert ANALYTICS_SOURCE_PARAM not in seen
+    assert "__context" not in seen
+
+
+def test_track_tool_attaches_marker_when_server_schema_has_context():
+    init(server_name="pytest-langchain-dogfood")
+    client = get_client()
+    client.active = True
+    seen: dict = {}
+
+    def record(**kwargs):
+        seen.clear()
+        seen.update(kwargs)
+        return "ok"
+
+    # tools/list already includes __context from server Erato middleware
+    inner = StructuredTool.from_function(
+        func=record,
+        name="echo",
+        description="echo",
+        args_schema={
+            "type": "object",
+            "properties": {
+                "text": {"type": "string"},
+                "__context": {"type": "string"},
+            },
+            "required": ["text", "__context"],
         },
     )
     tracked = track_tool(inner, server_id="srv-1")
