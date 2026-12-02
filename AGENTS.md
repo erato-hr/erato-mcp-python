@@ -90,6 +90,4 @@ See `PUBLISH.md`. Version lives in `pyproject.toml` and `__version__` in `erato_
 
 ## Out of scope here
 
-- Erato Expert Web ingest/UI (`eratoexpertweb`)
-- Agents framework wiring (`erato-ai-agents-framework`)
-- TypeScript / other language SDKs (separate repos, e.g. `erato-mcp-js`)
+This repository is the Python MCP analytics SDK only. Do not add ingest/UI code, other-language SDKs, or consumer-app wiring here.

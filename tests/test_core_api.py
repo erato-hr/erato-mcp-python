@@ -256,7 +256,7 @@ def test_wrap_callable_avoids_signature_collision():
 
 
 def test_version_export():
-    assert erato_mcp.__version__ == "0.2.4"
+    assert erato_mcp.__version__ == "0.2.5"
 
 
 def test_sdk_version_in_events():

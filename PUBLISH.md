@@ -1,8 +1,10 @@
-# Publishing `erato-mcp` 0.2.4
+# Publishing `erato-mcp`
 
-Build artifacts with `python -m build` under `dist/`, then tag `v0.2.4`.
+Current PyPI release: **[0.2.4](https://pypi.org/project/erato-mcp/0.2.4/)**.
 
-## Create GitHub repo
+Build artifacts with `python -m build` under `dist/`, then tag `vX.Y.Z`.
+
+## Create / update GitHub repo
 
 ```bash
 cd erato-mcp-python
@@ -17,8 +19,3 @@ Pushing tag `v*` triggers `.github/workflows/publish.yml` (Trusted Publishing / 
 pip install twine
 twine upload dist/*
 ```
-
-Until the package is on PyPI, monorepo consumers use the path dependency:
-
-- `test-mcp-server`: `[tool.uv.sources] erato-mcp = { path = "../erato-mcp-python", editable = true }`
-- `erato-ai-agents-framework`: optional extra `mcp-analytics` → `erato-mcp>=0.2.0` (install from path/git until PyPI is live)
