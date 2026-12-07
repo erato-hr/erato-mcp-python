@@ -28,8 +28,7 @@ from erato_mcp.api import (
     track,
     wrap_callable,
 )
-
-__version__ = "0.3.1"
+from erato_mcp.version import __version__
 
 __all__ = [
     "ANALYTICS_SOURCE_PARAM",

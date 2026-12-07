@@ -255,12 +255,20 @@ def test_wrap_callable_avoids_signature_collision():
     assert captured[0].context == "intent"
 
 
-def test_version_export():
-    assert erato_mcp.__version__ == "0.3.0"
+def test_version_matches_pyproject():
+    """Runtime version stays in sync with the packaging version."""
+    import tomllib
+    from pathlib import Path
+
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    with pyproject.open("rb") as f:
+        packaged = tomllib.load(f)["project"]["version"]
+
+    assert erato_mcp.__version__ == packaged
 
 
 def test_sdk_version_in_events():
-    """ToolCallEvent and Envelope derive version from package metadata."""
+    """ToolCallEvent and Envelope stamp the same runtime package version."""
     event = ToolCallEvent(tool_name="test", ok=True, duration_ms=100.0)
     assert event.sdk_version == erato_mcp.__version__
 

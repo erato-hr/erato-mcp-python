@@ -2,6 +2,21 @@
 
 Current package version in-tree: **0.3.1**. Last PyPI: **[0.3.0](https://pypi.org/project/erato-mcp/0.3.0/)**.
 
+## Version bump
+
+Update **both** before tagging a release (they must match):
+
+| File | Field |
+|------|--------|
+| `pyproject.toml` | `project.version` |
+| `src/erato_mcp/version.py` | `__version__` |
+
+`__init__.py` only re-exports `version.py`; analytics events use the same value. `tests/test_core_api.py::test_version_matches_pyproject` guards against drift.
+
+Also update the “Current package version” line at the top of this file.
+
+## Build / tag
+
 Local Docker images that need the in-tree SDK can use:
 
 ```bash

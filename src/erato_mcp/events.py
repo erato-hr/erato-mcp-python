@@ -7,15 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-
-def _get_version() -> str:
-    """Get package version without circular import."""
-    try:
-        from importlib.metadata import version
-
-        return version("erato-mcp")
-    except Exception:
-        return "0.0.0+unknown"
+from erato_mcp.version import __version__
 
 
 def _utcnow_iso() -> str:
@@ -48,7 +40,7 @@ class ToolCallEvent:
     result_preview: str | None = None
     tags: dict[str, str] = field(default_factory=dict)
     sdk_name: str = "erato-mcp"
-    sdk_version: str = field(default_factory=_get_version)
+    sdk_version: str = __version__
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -70,7 +62,7 @@ class Envelope:
     events: list[ToolCallEvent]
     server: dict[str, Any] = field(default_factory=dict)
     sdk: dict[str, str] = field(
-        default_factory=lambda: {"name": "erato-mcp", "version": _get_version()}
+        default_factory=lambda: {"name": "erato-mcp", "version": __version__}
     )
     sent_at: str = field(default_factory=_utcnow_iso)
 

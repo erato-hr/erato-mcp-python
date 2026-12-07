@@ -88,7 +88,14 @@ python -m build
 
 ## Publishing
 
-See `PUBLISH.md`. Version lives in `pyproject.toml` and `__version__` in `erato_mcp/__init__.py` (keep in sync). Tag `v*` triggers GitHub Actions publish when the remote is configured.
+See `PUBLISH.md` for release steps. Tag `v*` triggers GitHub Actions publish when the remote is configured.
+
+**Version bump (required — both files):**
+
+1. `pyproject.toml` → `project.version`
+2. `src/erato_mcp/version.py` → `__version__`
+
+`erato_mcp.__init__` re-exports `__version__`; events stamp it on envelopes. Do not bump only one place — `test_version_matches_pyproject` fails if they drift.
 
 ## Out of scope here
 
