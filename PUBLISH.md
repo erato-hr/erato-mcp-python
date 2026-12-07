@@ -1,8 +1,8 @@
 # Publishing `erato-mcp`
 
-Current package version in-tree: **0.3.0** (publish when ready). Last PyPI: **[0.2.6](https://pypi.org/project/erato-mcp/0.2.6/)**.
+Current package version in-tree: **0.3.1**. Last PyPI: **[0.3.0](https://pypi.org/project/erato-mcp/0.3.0/)**.
 
-Until 0.3.0 is on PyPI, local Docker images that need the in-tree SDK can use:
+Local Docker images that need the in-tree SDK can use:
 
 ```bash
 # from monorepo root — currently applies to agents (eratoexpert-agents)

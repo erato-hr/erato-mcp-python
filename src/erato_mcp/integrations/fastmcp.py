@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any, Callable, TypeVar
 
-from erato_mcp.capture import capture_tool_call
+from erato_mcp.capture import capture_tool_call, outcome_from_tool_result
 from erato_mcp.client import get_client
 from erato_mcp.context import (
     CLIENT_ANALYTICS_SOURCE,
@@ -287,13 +287,16 @@ class EratoAnalyticsMiddleware(Middleware):
                 # Always pass cleaned args; build_event applies policy filtering.
                 # Suppress unused local if log_arguments is only for clarity.
                 _ = log_arguments
+                ok, error_type, error_message = outcome_from_tool_result(
+                    result, error
+                )
                 capture_tool_call(
                     tool_name=str(tool_name),
-                    ok=error is None,
+                    ok=ok,
                     duration_ms=duration_ms,
                     context=intent,
-                    error_type=type(error).__name__ if error else None,
-                    error_message=str(error)[:500] if error else None,
+                    error_type=error_type,
+                    error_message=error_message,
                     arguments=cleaned,
                     result_preview=preview,
                     analytics_policy=policy,

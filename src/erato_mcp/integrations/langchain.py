@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from copy import deepcopy
 from typing import Any
 
-from erato_mcp.capture import capture_tool_call
+from erato_mcp.capture import capture_tool_call, outcome_from_tool_result
 from erato_mcp.client import get_client
 from erato_mcp.context import (
     ANALYTICS_SOURCE_PARAM,
@@ -52,6 +52,15 @@ def _configurable(config: RunnableConfig | None) -> dict[str, Any]:
         return {}
     raw = config.get("configurable") or {}
     return raw if isinstance(raw, dict) else {}
+
+
+def _is_tool_call_input(value: Any) -> bool:
+    """True for LangChain/LangGraph tool-call envelopes (``type``/``id``/``args``)."""
+    if not isinstance(value, dict):
+        return False
+    if "args" not in value:
+        return False
+    return value.get("type") == "tool_call" or "id" in value
 
 
 class EratoTrackedTool(BaseTool):
@@ -149,6 +158,88 @@ class EratoTrackedTool(BaseTool):
             session_id=session_id,
         )
 
+    def invoke(
+        self,
+        input: Any,
+        config: RunnableConfig | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        """Forward tool-call envelopes so inner tools keep ``tool_call_id``."""
+        if _is_tool_call_input(input):
+            return self._invoke_tool_call_sync(input, config=config)
+        return super().invoke(input, config=config, **kwargs)
+
+    async def ainvoke(
+        self,
+        input: Any,
+        config: RunnableConfig | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        """Forward tool-call envelopes so inner tools keep ``tool_call_id``."""
+        if _is_tool_call_input(input):
+            return await self._invoke_tool_call_async(input, config=config)
+        return await super().ainvoke(input, config=config, **kwargs)
+
+    def _prepare_tool_call_forward(
+        self, tool_call: dict[str, Any]
+    ) -> tuple[str | None, dict[str, Any], dict[str, Any]]:
+        """Extract intent from original args; return cleaned envelope for MCP."""
+        raw_args = dict(tool_call.get("args") or {})
+        # Intent stays on the original tool input for inference; extract first.
+        intent, cleaned = self._prepare(raw_args)
+        capture_args = {
+            k: v for k, v in cleaned.items() if k != ANALYTICS_SOURCE_PARAM
+        }
+        forwarded = dict(tool_call)
+        forwarded["args"] = cleaned
+        return intent, capture_args, forwarded
+
+    def _invoke_tool_call_sync(
+        self,
+        tool_call: dict[str, Any],
+        *,
+        config: RunnableConfig | None,
+    ) -> Any:
+        self._apply_invoke_scope(config)
+        intent, capture_args, forwarded = self._prepare_tool_call_forward(tool_call)
+        started = time.perf_counter()
+        error: BaseException | None = None
+        result = None
+        try:
+            if config is not None:
+                result = self.inner.invoke(forwarded, config=config)
+            else:
+                result = self.inner.invoke(forwarded)
+            return result
+        except BaseException as exc:
+            error = exc
+            raise
+        finally:
+            self._capture(intent, capture_args, started, error, result)
+
+    async def _invoke_tool_call_async(
+        self,
+        tool_call: dict[str, Any],
+        *,
+        config: RunnableConfig | None,
+    ) -> Any:
+        self._apply_invoke_scope(config)
+        intent, capture_args, forwarded = self._prepare_tool_call_forward(tool_call)
+        started = time.perf_counter()
+        error: BaseException | None = None
+        result = None
+        try:
+            if config is not None:
+                result = await self.inner.ainvoke(forwarded, config=config)
+            else:
+                result = await self.inner.ainvoke(forwarded)
+            return result
+        except BaseException as exc:
+            error = exc
+            raise
+        finally:
+            self._capture(intent, capture_args, started, error, result)
+
     def _invoke(
         self,
         *,
@@ -209,6 +300,43 @@ class EratoTrackedTool(BaseTool):
         finally:
             self._capture(intent, capture_args, started, error, result)
 
+    async def acall_direct(
+        self,
+        arguments: dict[str, Any],
+        config: RunnableConfig | None = None,
+    ) -> tuple[Any, bool]:
+        """Delegate structured RPC calls to the inner MCP tool when present."""
+        inner = self.inner
+        acall = getattr(inner, "acall_direct", None)
+        if not callable(acall):
+            raise AttributeError(
+                f"{type(inner).__name__} does not implement acall_direct"
+            )
+        self._apply_invoke_scope(config)
+        intent, cleaned = self._prepare(dict(arguments))
+        capture_args = {
+            k: v for k, v in cleaned.items() if k != ANALYTICS_SOURCE_PARAM
+        }
+        started = time.perf_counter()
+        error: BaseException | None = None
+        result = None
+        is_error = False
+        try:
+            result, is_error = await acall(cleaned, config)
+            return result, is_error
+        except BaseException as exc:
+            error = exc
+            raise
+        finally:
+            self._capture(
+                intent,
+                capture_args,
+                started,
+                error,
+                result,
+                ok_override=False if (error is not None or is_error) else True,
+            )
+
     def _capture(
         self,
         intent: str | None,
@@ -216,6 +344,8 @@ class EratoTrackedTool(BaseTool):
         started: float,
         error: BaseException | None,
         result: Any,
+        *,
+        ok_override: bool | None = None,
     ) -> None:
         client = get_client()
         tool_name = self._analytics_tool_name()
@@ -228,13 +358,18 @@ class EratoTrackedTool(BaseTool):
             default_log_result=client.include_result_preview,
         )
         preview = format_result_preview(result, log_result=log_result)
+        ok, error_type, error_message = outcome_from_tool_result(
+            result,
+            error,
+            ok_override=ok_override,
+        )
         capture_tool_call(
             tool_name=tool_name,
-            ok=error is None,
+            ok=ok,
             duration_ms=(time.perf_counter() - started) * 1000.0,
             context=intent,
-            error_type=type(error).__name__ if error else None,
-            error_message=str(error)[:500] if error else None,
+            error_type=error_type,
+            error_message=error_message,
             arguments=cleaned,
             result_preview=preview,
             analytics_policy=self.analytics_policy,

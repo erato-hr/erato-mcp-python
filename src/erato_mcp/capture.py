@@ -13,6 +13,59 @@ from erato_mcp.policy import ToolAnalyticsPolicy
 from erato_mcp.scope import Scope, get_scope
 
 
+def outcome_from_tool_result(
+    result: Any,
+    error: BaseException | None = None,
+    *,
+    ok_override: bool | None = None,
+) -> tuple[bool, str | None, str | None]:
+    """Derive ``(ok, error_type, error_message)`` for analytics capture.
+
+    ``ok`` is false when an exception escaped, the result is a LangChain
+    ``ToolMessage`` with ``status="error"``, or the result reports MCP
+    ``is_error`` / ``isError``. Soft MCP failures often do not raise.
+    """
+    if ok_override is not None:
+        if ok_override:
+            return True, None, None
+        if error is not None:
+            return False, type(error).__name__, str(error)[:500]
+        return False, "ToolCallFailed", _result_error_message(result) or "Tool failed"
+    if error is not None:
+        return False, type(error).__name__, str(error)[:500]
+    status = getattr(result, "status", None)
+    if status == "error":
+        return False, "ToolMessageError", _result_error_message(result) or "Tool failed"
+    if getattr(result, "is_error", None) or getattr(result, "isError", None):
+        return False, "MCPErrorResult", _result_error_message(result) or "Tool failed"
+    return True, None, None
+
+
+def _result_error_message(result: Any) -> str | None:
+    if result is None:
+        return None
+    content = getattr(result, "content", None)
+    if isinstance(content, str) and content.strip():
+        return content.strip()[:500]
+    if isinstance(content, list) and content:
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str) and block.strip():
+                parts.append(block.strip())
+            elif isinstance(block, dict):
+                text = block.get("text")
+                if isinstance(text, str) and text.strip():
+                    parts.append(text.strip())
+            else:
+                text = getattr(block, "text", None)
+                if isinstance(text, str) and text.strip():
+                    parts.append(text.strip())
+        if parts:
+            return " ".join(parts)[:500]
+    text = str(result).strip()
+    return text[:500] if text else None
+
+
 def capture_tool_call(
     *,
     tool_name: str,
