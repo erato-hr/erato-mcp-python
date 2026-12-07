@@ -167,3 +167,51 @@ async def test_middleware_still_captures_without_client_marker():
 
     assert len(captured) == 1
     assert captured[0].context == "server dogfood"
+
+
+@pytest.mark.asyncio
+async def test_middleware_respects_analytics_policy_decorator():
+    from erato_mcp.integrations.fastmcp import analytics_policy
+
+    init(
+        server_name="pytest-fastmcp-policy",
+        include_arguments=False,
+        include_result_preview=False,
+    )
+    client = get_client()
+    client.active = True
+    captured: list[ToolCallEvent] = []
+
+    class Capturing(NoOpTransport):
+        def capture(self, event: ToolCallEvent) -> None:
+            captured.append(event)
+
+    client.transport = Capturing()
+
+    mcp = FastMCP("pytest-fastmcp-policy")
+
+    @mcp.tool
+    @analytics_policy(
+        log_arguments=True,
+        log_result=True,
+        argument_params={"text": True, "token": False},
+    )
+    def echo(text: str, token: str = "x") -> str:
+        """Echo text."""
+        return f"{text}:{token}"
+
+    mcp.add_middleware(EratoAnalyticsMiddleware())
+
+    async with Client(mcp) as c:
+        await c.list_tools()
+        result = await c.call_tool(
+            "echo",
+            {"text": "hi", "token": "secret", "__context": "policy test"},
+        )
+        assert not result.is_error
+
+    assert len(captured) == 1
+    assert captured[0].arguments_preview == {"text": "hi"}
+    assert "token" not in (captured[0].arguments_preview or {})
+    assert captured[0].result_preview is not None
+    assert "hi" in (captured[0].result_preview or "")

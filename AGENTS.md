@@ -35,11 +35,13 @@ core: init, context helpers, capture/tool_call, wrap, client, transport, scope, 
 | `src/erato_mcp/context.py` | `choose_context_param` / `inject_context_schema` / `extract_context` |
 | `src/erato_mcp/capture.py` | `tool_call` context manager, `capture_tool_call` |
 | `src/erato_mcp/wrap.py` | `wrap_callable` / `@track` |
-| `src/erato_mcp/client.py` | `init`, sampling, `before_send` |
+| `src/erato_mcp/policy.py` | `ToolAnalyticsPolicy`, preview filtering, registry |
+| `src/erato_mcp/client.py` | `init`, sampling, `before_send`, tool policies |
 | `src/erato_mcp/transport.py` | Background queue + batched HTTP |
-| `src/erato_mcp/integrations/fastmcp.py` | Server middleware |
+| `src/erato_mcp/integrations/fastmcp.py` | Server middleware + `@analytics_policy` / `erato_tool` |
 | `src/erato_mcp/integrations/langchain.py` | Client `BaseTool` wrapper |
 | `tests/test_core_api.py` | Core only — no FastMCP/LangChain imports |
+| `tests/test_policy.py` | I/O policy + digest filtering |
 | `tests/test_fastmcp.py` | Optional FastMCP extra |
 
 ## Setup

@@ -18,6 +18,7 @@ from erato_mcp.context import (
     get_injected_context_param,
     inject_context_schema,
 )
+from erato_mcp.policy import ToolAnalyticsPolicy, format_result_preview, resolve_effective_flags
 from erato_mcp.scope import configure_scope, push_scope
 
 try:
@@ -69,6 +70,7 @@ class EratoTrackedTool(BaseTool):
     # Only when the MCP server already exposes Erato intent (dogfood middleware).
     # Otherwise ``__erato_analytics`` would leak into the real tool call.
     prefer_client_marker: bool = False
+    analytics_policy: ToolAnalyticsPolicy | None = None
 
     model_config = {"arbitrary_types_allowed": True}
 
@@ -216,11 +218,18 @@ class EratoTrackedTool(BaseTool):
         result: Any,
     ) -> None:
         client = get_client()
-        preview = None
-        if client.include_result_preview and result is not None:
-            preview = str(result)[:500]
+        tool_name = self._analytics_tool_name()
+        policy = client.resolve_tool_policy(
+            tool_name, call_policy=self.analytics_policy
+        )
+        _log_arguments, log_result, _argument_params = resolve_effective_flags(
+            policy,
+            default_log_arguments=client.include_arguments,
+            default_log_result=client.include_result_preview,
+        )
+        preview = format_result_preview(result, log_result=log_result)
         capture_tool_call(
-            tool_name=self._analytics_tool_name(),
+            tool_name=tool_name,
             ok=error is None,
             duration_ms=(time.perf_counter() - started) * 1000.0,
             context=intent,
@@ -228,6 +237,7 @@ class EratoTrackedTool(BaseTool):
             error_message=str(error)[:500] if error else None,
             arguments=cleaned,
             result_preview=preview,
+            analytics_policy=self.analytics_policy,
         )
 
 
@@ -239,6 +249,10 @@ def track_tool(
     agent_id: str | None = None,
     session_id: str | None = None,
     scope_resolver: ScopeResolver | None = None,
+    analytics_policy: ToolAnalyticsPolicy | None = None,
+    log_arguments: bool | None = None,
+    log_result: bool | None = None,
+    argument_params: dict[str, bool] | None = None,
 ) -> BaseTool:
     """
     Wrap a LangChain ``BaseTool`` so the model sees intent and analytics are sent.
@@ -247,6 +261,10 @@ def track_tool(
     At invoke time, ``agent_id`` / ``session_id`` are taken from the LangGraph
     ``configurable`` (``agent_id``, ``thread_id`` / ``session_id``), falling back
     to the defaults passed here, then to ``scope_resolver`` if provided.
+
+    Per-tool I/O policy (``analytics_policy`` or discrete kwargs) overrides
+    process-wide ``init(include_arguments=..., include_result_preview=...)``
+    without mutating the global client — safe when many MCP servers share one process.
     """
     configure_scope(source=source)
     if server_id:
@@ -284,6 +302,18 @@ def track_tool(
             context_param = get_injected_context_param(schema) or client.context_param
         client.set_tool_context_param(tool.name, context_param)
 
+    policy = analytics_policy
+    if policy is None and (
+        log_arguments is not None
+        or log_result is not None
+        or argument_params is not None
+    ):
+        policy = ToolAnalyticsPolicy(
+            log_arguments=log_arguments,
+            log_result=log_result,
+            argument_params=argument_params,
+        )
+
     return EratoTrackedTool(
         name=tool.name,
         description=tool.description or "",
@@ -295,6 +325,7 @@ def track_tool(
         default_session_id=session_id,
         scope_resolver=scope_resolver,
         prefer_client_marker=prefer_client_marker,
+        analytics_policy=policy,
     )
 
 

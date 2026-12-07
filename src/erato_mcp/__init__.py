@@ -7,11 +7,13 @@ from erato_mcp.api import (
     DEFAULT_CONTEXT_DESCRIPTION,
     DEFAULT_CONTEXT_PARAM,
     EratoDSNError,
+    ToolAnalyticsPolicy,
     attach_client_analytics_marker,
     capture_tool_call,
     choose_context_param,
     clear_isolation_scope,
     configure_scope,
+    erato_analytics_meta,
     extract_analytics_source,
     extract_context,
     flush,
@@ -27,7 +29,7 @@ from erato_mcp.api import (
     wrap_callable,
 )
 
-__version__ = "0.2.6"
+__version__ = "0.3.0"
 
 __all__ = [
     "ANALYTICS_SOURCE_PARAM",
@@ -36,12 +38,14 @@ __all__ = [
     "DEFAULT_CONTEXT_DESCRIPTION",
     "DEFAULT_CONTEXT_PARAM",
     "EratoDSNError",
+    "ToolAnalyticsPolicy",
     "__version__",
     "attach_client_analytics_marker",
     "capture_tool_call",
     "choose_context_param",
     "clear_isolation_scope",
     "configure_scope",
+    "erato_analytics_meta",
     "extract_analytics_source",
     "extract_context",
     "flush",

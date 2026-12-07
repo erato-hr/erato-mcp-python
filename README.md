@@ -99,7 +99,7 @@ https://<public_key>@<tenant>.expert.erato.hr/api/mcp-analytics
 ```
 
 - `<tenant>` — Your account username on the Erato platform (same as in your EEW URL)
-- `<public_key>` — Tenant-scoped ingest key from your project's MCP analytics settings in EEW (shown once at creation)
+- `<public_key>` — External ingest key from this MCP server's **Keys** tab in Eratoweb (shown once at creation). Erato agents use a separate internal key automatically and do not need this DSN.
 
 Analytics identity is the ingest key plus `server_name` / `server_id` from `init()` (or env). Legacy DSNs with a trailing project slug are accepted; the slug is ignored.
 
@@ -165,13 +165,45 @@ except EratoDSNError as e:
 ```python
 init(
     sample_rate=0.1,                # Send 10% of events
-    include_arguments=False,        # Arguments OFF by default
-    include_result_preview=False,   # Results OFF by default
+    include_arguments=False,        # Arguments OFF by default (process-wide)
+    include_result_preview=False,   # Results OFF by default (process-wide)
     before_send=lambda event: None if "secret" in event.tool_name else event,
 )
 ```
 
-By default, only **context** (intent), **timing**, **errors**, and an **arguments digest** are sent. Raw arguments and results are never sent unless you explicitly enable them.
+By default, only **context** (intent), **timing**, and **errors** are sent. Raw arguments, results, and digests are omitted unless you enable I/O capture. Digests are computed only from the **filtered** argument preview (never from raw pre-redaction args).
+
+### Per-tool / per-parameter I/O policy
+
+Process defaults from `init` can be overridden per tool:
+
+```python
+from erato_mcp import init, get_client
+from erato_mcp.integrations.fastmcp import EratoAnalyticsMiddleware, analytics_policy
+
+init(include_arguments=True, include_result_preview=True)
+mcp.add_middleware(EratoAnalyticsMiddleware())
+
+@mcp.tool()
+@analytics_policy(
+    log_arguments=True,
+    log_result=False,
+    argument_params={"query": True, "api_key": False},  # missing keys omitted
+)
+def search(query: str, api_key: str) -> str:
+    ...
+
+# Or register imperatively:
+get_client().set_tool_analytics_policy(
+    "search",
+    log_arguments=True,
+    argument_params={"query": True, "api_key": False},
+)
+```
+
+Cascade: tool-level `None` inherits `init` defaults; `argument_params` is an allowlist (`True` = include, missing/`False` = omit). On FastMCP servers use **middleware + `@analytics_policy`** — do not also wrap the same tool with `@track` (double capture).
+
+LangChain clients pass policy into `track_tool(..., analytics_policy=...)` so concurrent MCP servers do not mutate process-wide flags.
 
 ## Tracking plain functions
 
@@ -182,12 +214,12 @@ from erato_mcp import init, wrap_callable, track
 
 init()
 
-@track(name="calculate")
+@track(name="calculate", log_arguments=True, argument_params={"a": True, "b": True})
 def add(a: int, b: int) -> int:
     return a + b
 
 # Or wrap an existing function
-wrapped = wrap_callable(some_function, name="helper")
+wrapped = wrap_callable(some_function, name="helper", log_result=True)
 
 # Call normally; __context is stripped automatically
 result = add(a=1, b=2, __context="adding user's cart total")
@@ -233,8 +265,8 @@ Content-Type: application/json
 ```
 
 **Server-side processing:**
-- `arguments_preview` and `result_preview` are designed to be stripped by the ingest endpoint (privacy by contract)
-- Only `arguments_digest` (SHA-256 prefix) is retained for deduplication
+- When the SDK sends `arguments_preview` / `result_preview`, Erato Expert Web **retains** bounded copies in the analytics event store (opt-in at the producer; still omitted when the SDK leaves them out)
+- `arguments_digest` is a SHA-256 prefix of the **filtered** preview payload when arguments logging is on
 
 ### Manual MCP hooks
 
@@ -297,6 +329,7 @@ init(debug=True)
 | `404 Not Found` on ingest | Wrong tenant hostname in DSN | Verify `<tenant>.expert.erato.hr` matches your EEW URL |
 | `401 Unauthorized` | Wrong or expired public key | Regenerate key in your project's MCP analytics settings |
 | SDK is silent (no logs) | Missing or invalid DSN | Check `ERATO_MCP_DSN` format and enable debug mode |
+| Duplicate events (client + server) | Both harness and FastMCP middleware report | Keep FastMCP middleware; it skips when the client marker `__erato_analytics=client` is present |
 | `EratoDSNError: Invalid DSN` | Malformed DSN passed to `init(dsn=...)` | Use `https://<key>@<tenant>.expert.erato.hr/api/mcp-analytics` |
 
 **SDK seems inactive (no events sent):**

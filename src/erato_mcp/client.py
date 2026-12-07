@@ -14,6 +14,12 @@ from erato_mcp.context import (
     DEFAULT_CONTEXT_PARAM,
 )
 from erato_mcp.events import ToolCallEvent
+from erato_mcp.policy import (
+    PolicyRegistry,
+    ToolAnalyticsPolicy,
+    filter_arguments_for_preview,
+    resolve_effective_flags,
+)
 from erato_mcp.scope import Scope, configure_scope, get_scope
 from erato_mcp.transport import NoOpTransport, Transport, parse_dsn
 
@@ -43,6 +49,7 @@ class Client:
         include_arguments: bool = False,
         include_result_preview: bool = False,
         active: bool = True,
+        tool_policies: dict[str, ToolAnalyticsPolicy] | None = None,
     ) -> None:
         self.transport = transport
         self.sample_rate = sample_rate
@@ -55,6 +62,10 @@ class Client:
         self.include_result_preview = include_result_preview
         self.active = active
         self._tool_context_params: dict[str, str] = {}
+        self.tool_policies = PolicyRegistry()
+        if tool_policies:
+            for name, policy in tool_policies.items():
+                self.tool_policies.set(name, policy)
 
     def set_tool_context_param(self, tool_name: str, context_param: str) -> None:
         """Remember the intent arg name chosen for ``tool_name`` at schema inject time."""
@@ -63,6 +74,38 @@ class Client:
     def get_tool_context_param(self, tool_name: str) -> str:
         """Return the cached intent arg name for ``tool_name``, else ``self.context_param``."""
         return self._tool_context_params.get(tool_name, self.context_param)
+
+    def set_tool_analytics_policy(
+        self,
+        tool_name: str,
+        *,
+        log_arguments: bool | None = None,
+        log_result: bool | None = None,
+        argument_params: dict[str, bool] | None = None,
+        policy: ToolAnalyticsPolicy | None = None,
+    ) -> None:
+        """Register or merge I/O capture policy for ``tool_name``."""
+        resolved = policy or ToolAnalyticsPolicy(
+            log_arguments=log_arguments,
+            log_result=log_result,
+            argument_params=argument_params,
+        )
+        self.tool_policies.set(tool_name, resolved)
+
+    def get_tool_analytics_policy(self, tool_name: str) -> ToolAnalyticsPolicy | None:
+        return self.tool_policies.get(tool_name)
+
+    def resolve_tool_policy(
+        self,
+        tool_name: str,
+        *,
+        call_policy: ToolAnalyticsPolicy | None = None,
+    ) -> ToolAnalyticsPolicy | None:
+        """Merge call-site override over the registered tool policy."""
+        registered = self.tool_policies.get(tool_name)
+        if call_policy is None:
+            return registered
+        return call_policy.merge_over(registered)
 
     def capture_event(self, event: ToolCallEvent) -> None:
         if not self.active:
@@ -91,21 +134,33 @@ class Client:
         arguments: dict[str, Any] | None = None,
         result_preview: str | None = None,
         scope_override: Scope | None = None,
+        analytics_policy: ToolAnalyticsPolicy | None = None,
     ) -> ToolCallEvent:
         scope = scope_override or get_scope()
         fields = scope.to_event_fields()
         context_missing = not bool(context and str(context).strip())
+
+        policy = self.resolve_tool_policy(tool_name, call_policy=analytics_policy)
+        log_arguments, log_result, argument_params = resolve_effective_flags(
+            policy,
+            default_log_arguments=self.include_arguments,
+            default_log_result=self.include_result_preview,
+        )
+
+        args_preview = filter_arguments_for_preview(
+            arguments,
+            log_arguments=log_arguments,
+            argument_params=argument_params,
+        )
         args_digest = None
-        args_preview = None
-        if arguments is not None:
+        if args_preview is not None:
             try:
-                payload = json.dumps(arguments, sort_keys=True, default=str)
+                payload = json.dumps(args_preview, sort_keys=True, default=str)
                 args_digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
             except Exception:
                 args_digest = None
-            if self.include_arguments:
-                args_preview = dict(arguments)
-        preview = result_preview if self.include_result_preview else None
+
+        preview = result_preview if log_result else None
         return ToolCallEvent(
             tool_name=tool_name,
             ok=ok,
@@ -145,6 +200,7 @@ def init(
     context_required: bool = True,
     include_arguments: bool = False,
     include_result_preview: bool = False,
+    tool_policies: dict[str, ToolAnalyticsPolicy] | None = None,
     transport_queue_size: int = 100,
     flush_interval_ms: int = 1000,
     debug: bool = False,
@@ -171,7 +227,10 @@ def init(
         custom_context_description: Description for the injected parameter.
         context_required: Whether the intent argument is required.
         include_arguments: Include tool arguments in events (privacy: off by default).
+            Process-wide default; override per tool via ``tool_policies`` /
+            ``set_tool_analytics_policy`` / ``@analytics_policy``.
         include_result_preview: Include tool result preview in events (off by default).
+        tool_policies: Optional map of protocol tool name → ``ToolAnalyticsPolicy``.
         transport_queue_size: Max queued events before dropping.
         flush_interval_ms: Batch flush interval in milliseconds.
         debug: Enable verbose init and ingest logging (overrides ``ERATO_MCP_DEBUG``).
@@ -263,6 +322,7 @@ def init(
         include_arguments=include_arguments,
         include_result_preview=include_result_preview,
         active=active,
+        tool_policies=tool_policies,
     )
     transport.start()
     _client = client

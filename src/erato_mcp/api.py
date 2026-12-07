@@ -15,6 +15,7 @@ from erato_mcp.context import (
     get_injected_context_param,
     inject_context_schema,
 )
+from erato_mcp.policy import ToolAnalyticsPolicy, erato_analytics_meta
 from erato_mcp.scope import clear_isolation_scope, configure_scope, get_scope, push_scope
 from erato_mcp.wrap import track, wrap_callable
 
@@ -25,11 +26,13 @@ __all__ = [
     "DEFAULT_CONTEXT_DESCRIPTION",
     "DEFAULT_CONTEXT_PARAM",
     "EratoDSNError",
+    "ToolAnalyticsPolicy",
     "attach_client_analytics_marker",
     "capture_tool_call",
     "choose_context_param",
     "clear_isolation_scope",
     "configure_scope",
+    "erato_analytics_meta",
     "extract_analytics_source",
     "extract_context",
     "flush",

@@ -189,3 +189,56 @@ def test_track_tool_logs_protocol_name_not_bound_name():
     tracked.invoke({"name": "Bob", "__context": "intent"})
     assert len(captured) == 1
     assert captured[0].tool_name == "hello"
+
+
+def test_track_tool_per_tool_policy_independent_of_global():
+    from erato_mcp.events import ToolCallEvent
+    from erato_mcp.policy import ToolAnalyticsPolicy
+    from erato_mcp.transport import NoOpTransport
+
+    init(
+        server_name="pytest-langchain-policy",
+        include_arguments=False,
+        include_result_preview=False,
+    )
+    client = get_client()
+    client.active = True
+    captured: list[ToolCallEvent] = []
+
+    class Capturing(NoOpTransport):
+        def capture(self, event: ToolCallEvent) -> None:
+            captured.append(event)
+
+    client.transport = Capturing()
+
+    def echo(**kwargs):
+        return "ok"
+
+    inner = StructuredTool.from_function(
+        func=echo,
+        name="echo",
+        description="echo",
+        args_schema={
+            "type": "object",
+            "properties": {
+                "text": {"type": "string"},
+                "secret": {"type": "string"},
+            },
+            "required": ["text"],
+        },
+    )
+    tracked = track_tool(
+        inner,
+        server_id="srv-1",
+        analytics_policy=ToolAnalyticsPolicy(
+            log_arguments=True,
+            log_result=True,
+            argument_params={"text": True, "secret": False},
+        ),
+    )
+    tracked.invoke(
+        {"text": "hi", "secret": "nope", "__context": "intent"},
+    )
+    assert len(captured) == 1
+    assert captured[0].arguments_preview == {"text": "hi"}
+    assert captured[0].result_preview == "ok"

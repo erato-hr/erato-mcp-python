@@ -9,6 +9,7 @@ from typing import Any
 from erato_mcp.client import get_client
 from erato_mcp.context import extract_context
 from erato_mcp.events import ToolCallEvent
+from erato_mcp.policy import ToolAnalyticsPolicy
 from erato_mcp.scope import Scope, get_scope
 
 
@@ -23,6 +24,7 @@ def capture_tool_call(
     arguments: dict[str, Any] | None = None,
     result_preview: str | None = None,
     scope_override: Scope | None = None,
+    analytics_policy: ToolAnalyticsPolicy | None = None,
 ) -> None:
     """Build and enqueue a completed tool-call event."""
     client = get_client()
@@ -36,6 +38,7 @@ def capture_tool_call(
         arguments=arguments,
         result_preview=result_preview,
         scope_override=scope_override,
+        analytics_policy=analytics_policy,
     )
     client.capture_event(event)
 
@@ -51,12 +54,14 @@ class ToolCallSpan:
         context: str | None,
         auto_extract: bool,
         scope_override: Scope | None,
+        analytics_policy: ToolAnalyticsPolicy | None = None,
     ) -> None:
         self.tool_name = tool_name
         self.arguments = dict(arguments or {})
         self.context = context
         self._auto_extract = auto_extract
         self._scope_override = scope_override
+        self._analytics_policy = analytics_policy
         self._result_preview: str | None = None
         self._start = time.perf_counter()
         self._finished = False
@@ -102,6 +107,7 @@ class ToolCallSpan:
             arguments=self.arguments,
             result_preview=self._result_preview,
             scope_override=self._scope_override or get_scope(),
+            analytics_policy=self._analytics_policy,
         )
         client.capture_event(event)
         return event
@@ -127,6 +133,7 @@ class tool_call:
         context: str | None = None,
         auto_extract: bool = True,
         scope_override: Scope | None = None,
+        analytics_policy: ToolAnalyticsPolicy | None = None,
     ) -> None:
         self._span = ToolCallSpan(
             tool_name=name,
@@ -134,6 +141,7 @@ class tool_call:
             context=context,
             auto_extract=auto_extract,
             scope_override=scope_override,
+            analytics_policy=analytics_policy,
         )
 
     def __enter__(self) -> ToolCallSpan:
