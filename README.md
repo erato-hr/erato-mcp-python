@@ -39,9 +39,12 @@ if __name__ == "__main__":
 ```
 
 The middleware automatically:
-1. Injects a `__context` parameter into your tool schemas (models fill this with their reasoning)
-2. Strips `__context` before calling your handler (so you never see it)
-3. Sends analytics events asynchronously in the background
+1. Injects `__context` (intent) and optional `__session` (task grouping) into tool schemas
+2. Strips those analytics args before calling your handler (so you never see them)
+3. Attaches a `session` handle on the tool **response** for the agent to reuse (not included in analytics result previews)
+4. Sends analytics events asynchronously in the background
+
+For how **session**, **user**, and **client** fields are assigned (and optional `identify` / `resolve_session_id` hooks), see [Sessions, users, and clients](docs/sessions-and-identity.md).
 
 **What the model sees:**
 
@@ -171,7 +174,19 @@ init(
 )
 ```
 
-By default, only **context** (intent), **timing**, and **errors** are sent. Raw arguments, results, and digests are omitted unless you enable I/O capture. Digests are computed only from the **filtered** argument preview (never from raw pre-redaction args).
+By default, only **context** (intent), **timing**, and **errors** are sent (plus session/client/user when available). Raw arguments, results, and digests are omitted unless you enable I/O capture. Digests are computed only from the **filtered** argument preview (never from raw pre-redaction args).
+
+### Sessions, users, and clients
+
+Each event can carry:
+
+| Field | Meaning |
+|-------|---------|
+| `session_id` | One task / interaction (groups related tool calls) |
+| `user_id` / `user_name` | End user — only if you pass `identify=` to `init()` |
+| `client_name` / `client_version` | MCP host from `initialize.clientInfo` (best-effort) |
+
+Default FastMCP path uses optional `__session` mint/mirror. Pass `resolve_session_id=` to supply your own task id (disables `__session` inject). Details and examples: [docs/sessions-and-identity.md](docs/sessions-and-identity.md).
 
 ### Per-tool / per-parameter I/O policy
 
@@ -252,6 +267,9 @@ Content-Type: application/json
       "duration_ms": 42.5,
       "context": "user asked about recent orders",
       "context_missing": false,
+      "session_id": "ses_…",
+      "client_name": "cursor",
+      "user_id": "anon-…",
       "@timestamp": "2026-12-01T17:00:00.100Z",
       "event_id": "uuid",
       "server_id": "...",

@@ -15,6 +15,10 @@ class Scope:
     environment: str | None = None
     session_id: str | None = None
     agent_id: str | None = None
+    client_name: str | None = None
+    client_version: str | None = None
+    user_id: str | None = None
+    user_name: str | None = None
     source: str | None = None
     tags: dict[str, str] = field(default_factory=dict)
 
@@ -25,6 +29,10 @@ class Scope:
             environment=other.environment or self.environment,
             session_id=other.session_id or self.session_id,
             agent_id=other.agent_id or self.agent_id,
+            client_name=other.client_name or self.client_name,
+            client_version=other.client_version or self.client_version,
+            user_id=other.user_id or self.user_id,
+            user_name=other.user_name or self.user_name,
             source=other.source or self.source,
             tags={**self.tags, **other.tags},
         )
@@ -36,6 +44,10 @@ class Scope:
             "environment": self.environment,
             "session_id": self.session_id,
             "agent_id": self.agent_id,
+            "client_name": self.client_name,
+            "client_version": self.client_version,
+            "user_id": self.user_id,
+            "user_name": self.user_name,
             "source": self.source,
             "tags": dict(self.tags),
         }

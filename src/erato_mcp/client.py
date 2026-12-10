@@ -14,6 +14,7 @@ from erato_mcp.context import (
     DEFAULT_CONTEXT_PARAM,
 )
 from erato_mcp.events import ToolCallEvent
+from erato_mcp.identity import ClientInfoCache, Identify
 from erato_mcp.policy import (
     PolicyRegistry,
     ToolAnalyticsPolicy,
@@ -21,6 +22,10 @@ from erato_mcp.policy import (
     resolve_effective_flags,
 )
 from erato_mcp.scope import Scope, configure_scope, get_scope
+from erato_mcp.session import (
+    DEFAULT_SESSION_DESCRIPTION,
+    DEFAULT_SESSION_PARAM,
+)
 from erato_mcp.transport import NoOpTransport, Transport, parse_dsn
 
 logger = logging.getLogger("erato_mcp.client")
@@ -31,6 +36,7 @@ class EratoDSNError(ValueError):
 
 
 BeforeSend = Callable[[ToolCallEvent], ToolCallEvent | None]
+ResolveSessionId = Callable[[dict[str, str], Any | None], str | None]
 
 _client: Client | None = None
 
@@ -46,6 +52,11 @@ class Client:
         context_param: str = DEFAULT_CONTEXT_PARAM,
         custom_context_description: str = DEFAULT_CONTEXT_DESCRIPTION,
         context_required: bool = True,
+        enable_session_tracking: bool = True,
+        session_param: str = DEFAULT_SESSION_PARAM,
+        custom_session_description: str = DEFAULT_SESSION_DESCRIPTION,
+        identify: Identify | None = None,
+        resolve_session_id: ResolveSessionId | None = None,
         include_arguments: bool = False,
         include_result_preview: bool = False,
         active: bool = True,
@@ -58,10 +69,17 @@ class Client:
         self.context_param = context_param
         self.custom_context_description = custom_context_description
         self.context_required = context_required
+        self.enable_session_tracking = enable_session_tracking
+        self.session_param = session_param
+        self.custom_session_description = custom_session_description
+        self.identify = identify
+        self.resolve_session_id = resolve_session_id
         self.include_arguments = include_arguments
         self.include_result_preview = include_result_preview
         self.active = active
         self._tool_context_params: dict[str, str] = {}
+        self._tool_session_params: dict[str, str] = {}
+        self.client_info_cache = ClientInfoCache()
         self.tool_policies = PolicyRegistry()
         if tool_policies:
             for name, policy in tool_policies.items():
@@ -74,6 +92,19 @@ class Client:
     def get_tool_context_param(self, tool_name: str) -> str:
         """Return the cached intent arg name for ``tool_name``, else ``self.context_param``."""
         return self._tool_context_params.get(tool_name, self.context_param)
+
+    def set_tool_session_param(self, tool_name: str, session_param: str) -> None:
+        """Remember the session arg name chosen for ``tool_name`` at schema inject time."""
+        self._tool_session_params[tool_name] = session_param
+
+    def get_tool_session_param(self, tool_name: str) -> str:
+        """Return the cached session arg name for ``tool_name``, else ``self.session_param``."""
+        return self._tool_session_params.get(tool_name, self.session_param)
+
+    @property
+    def inject_session_param(self) -> bool:
+        """True when ``__session`` should be injected (tracking on, no resolve hook)."""
+        return self.enable_session_tracking and self.resolve_session_id is None
 
     def set_tool_analytics_policy(
         self,
@@ -198,6 +229,11 @@ def init(
     context_param: str = DEFAULT_CONTEXT_PARAM,
     custom_context_description: str = DEFAULT_CONTEXT_DESCRIPTION,
     context_required: bool = True,
+    enable_session_tracking: bool = True,
+    session_param: str = DEFAULT_SESSION_PARAM,
+    custom_session_description: str = DEFAULT_SESSION_DESCRIPTION,
+    identify: Identify | None = None,
+    resolve_session_id: ResolveSessionId | None = None,
     include_arguments: bool = False,
     include_result_preview: bool = False,
     tool_policies: dict[str, ToolAnalyticsPolicy] | None = None,
@@ -226,6 +262,13 @@ def init(
         context_param: Intent argument name (default ``"__context"``).
         custom_context_description: Description for the injected parameter.
         context_required: Whether the intent argument is required.
+        enable_session_tracking: Inject optional ``__session`` and mint/mirror on
+            tool results (best-effort; skipped when ``resolve_session_id`` is set).
+        session_param: Session argument name (default ``"__session"``).
+        custom_session_description: Description for the injected session parameter.
+        identify: Optional hook ``(headers, access_token) -> UserIdentity | None``.
+        resolve_session_id: Optional hook that supplies a deployer-owned session /
+            task id from headers/token; when set, ``__session`` is not injected.
         include_arguments: Include tool arguments in events (privacy: off by default).
             Process-wide default; override per tool via ``tool_policies`` /
             ``set_tool_analytics_policy`` / ``@analytics_policy``.
@@ -319,6 +362,11 @@ def init(
         context_param=context_param,
         custom_context_description=custom_context_description,
         context_required=context_required,
+        enable_session_tracking=enable_session_tracking,
+        session_param=session_param,
+        custom_session_description=custom_session_description,
+        identify=identify,
+        resolve_session_id=resolve_session_id,
         include_arguments=include_arguments,
         include_result_preview=include_result_preview,
         active=active,

@@ -33,6 +33,10 @@ class ToolCallEvent:
     environment: str | None = None
     session_id: str | None = None
     agent_id: str | None = None
+    client_name: str | None = None
+    client_version: str | None = None
+    user_id: str | None = None
+    user_name: str | None = None
     source: str | None = None  # "server" | "client"
     sample_rate: float = 1.0
     arguments_digest: str | None = None

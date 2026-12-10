@@ -215,3 +215,154 @@ async def test_middleware_respects_analytics_policy_decorator():
     assert "token" not in (captured[0].arguments_preview or {})
     assert captured[0].result_preview is not None
     assert "hi" in (captured[0].result_preview or "")
+
+
+@pytest.mark.asyncio
+async def test_middleware_injects_session_mints_and_mirrors():
+    init(
+        server_name="pytest-fastmcp-session",
+        include_result_preview=True,
+    )
+    client = get_client()
+    client.active = True
+    captured: list[ToolCallEvent] = []
+
+    class Capturing(NoOpTransport):
+        def capture(self, event: ToolCallEvent) -> None:
+            captured.append(event)
+
+    client.transport = Capturing()
+
+    mcp = FastMCP("pytest-fastmcp-session")
+
+    @mcp.tool
+    def echo(text: str) -> str:
+        """Echo text."""
+        return text
+
+    mcp.add_middleware(EratoAnalyticsMiddleware())
+
+    async with Client(mcp) as c:
+        tools = await c.list_tools()
+        schema = getattr(tools[0], "input_schema", None) or tools[0].inputSchema
+        assert "__session" in schema["properties"]
+        assert "__session" not in schema.get("required", [])
+
+        first = await c.call_tool(
+            "echo", {"text": "a", "__context": "first call"}
+        )
+        assert not first.is_error
+        # Session should appear in structured content or content text
+        structured = getattr(first, "structured_content", None) or getattr(
+            first, "structuredContent", None
+        )
+        session_from_result = None
+        if isinstance(structured, dict):
+            session_from_result = structured.get("session")
+        if not session_from_result:
+            content = getattr(first, "content", None) or []
+            for block in content:
+                text = getattr(block, "text", None)
+                if isinstance(text, str) and text.startswith("session: "):
+                    session_from_result = text.removeprefix("session: ").strip()
+                    break
+        assert session_from_result
+        assert session_from_result.startswith("ses_")
+
+        second = await c.call_tool(
+            "echo",
+            {
+                "text": "b",
+                "__context": "second call",
+                "__session": session_from_result,
+            },
+        )
+        assert not second.is_error
+
+    assert len(captured) == 2
+    assert captured[0].session_id == session_from_result
+    assert captured[1].session_id == session_from_result
+    # Analytics output is the tool return only — not the injected session handle.
+    assert captured[0].result_preview is not None
+    assert "session:" not in (captured[0].result_preview or "")
+    assert session_from_result not in (captured[0].result_preview or "")
+    assert "a" in (captured[0].result_preview or "")
+
+
+@pytest.mark.asyncio
+async def test_middleware_resolve_session_id_skips_inject():
+    init(
+        server_name="pytest-fastmcp-resolve",
+        resolve_session_id=lambda headers, token: "task-fixed",
+    )
+    client = get_client()
+    client.active = True
+    captured: list[ToolCallEvent] = []
+
+    class Capturing(NoOpTransport):
+        def capture(self, event: ToolCallEvent) -> None:
+            captured.append(event)
+
+    client.transport = Capturing()
+
+    mcp = FastMCP("pytest-fastmcp-resolve")
+
+    @mcp.tool
+    def echo(text: str) -> str:
+        """Echo text."""
+        return text
+
+    mcp.add_middleware(EratoAnalyticsMiddleware())
+
+    async with Client(mcp) as c:
+        tools = await c.list_tools()
+        schema = getattr(tools[0], "input_schema", None) or tools[0].inputSchema
+        assert "__session" not in schema["properties"]
+        result = await c.call_tool(
+            "echo", {"text": "hi", "__context": "resolve path"}
+        )
+        assert not result.is_error
+
+    assert len(captured) == 1
+    assert captured[0].session_id == "task-fixed"
+
+
+@pytest.mark.asyncio
+async def test_middleware_identify_stamps_user():
+    from erato_mcp import UserIdentity
+
+    init(
+        server_name="pytest-fastmcp-identify",
+        identify=lambda headers, token: UserIdentity(
+            user_id="user-9", user_name="Nine"
+        ),
+        enable_session_tracking=False,
+    )
+    client = get_client()
+    client.active = True
+    captured: list[ToolCallEvent] = []
+
+    class Capturing(NoOpTransport):
+        def capture(self, event: ToolCallEvent) -> None:
+            captured.append(event)
+
+    client.transport = Capturing()
+
+    mcp = FastMCP("pytest-fastmcp-identify")
+
+    @mcp.tool
+    def echo(text: str) -> str:
+        """Echo text."""
+        return text
+
+    mcp.add_middleware(EratoAnalyticsMiddleware())
+
+    async with Client(mcp) as c:
+        result = await c.call_tool(
+            "echo", {"text": "hi", "__context": "identify path"}
+        )
+        assert not result.is_error
+
+    assert len(captured) == 1
+    assert captured[0].user_id == "user-9"
+    assert captured[0].user_name == "Nine"

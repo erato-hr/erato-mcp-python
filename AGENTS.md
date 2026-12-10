@@ -2,7 +2,7 @@
 
 Guidance for coding agents working on this repository.
 
-Human-facing docs live in `README.md` and `PUBLISH.md`. Prefer those for install/usage examples; keep this file focused on how to change the code safely.
+Human-facing docs live in `README.md`, `PUBLISH.md`, and `docs/` (e.g. sessions/identity). Prefer those for install/usage examples; keep this file focused on how to change the code safely.
 
 ## Project overview
 
@@ -17,26 +17,29 @@ Human-facing docs live in `README.md` and `PUBLISH.md`. Prefer those for install
 integrations/fastmcp.py, integrations/langchain.py   # thin adapters only
         │ call public core APIs
         ▼
-core: init, context helpers, capture/tool_call, wrap, client, transport, scope, events
+core: init, context/session/identity helpers, capture/tool_call, wrap, client, transport, scope, events
 ```
 
 1. **Core is framework-agnostic.** `src/erato_mcp/` (except `integrations/`) must not import FastMCP or LangChain.
 2. **Adapters are thin.** No transport, sampling, or envelope logic in adapters — only map framework hooks onto core APIs.
 3. **Public surface** is re-exported from `erato_mcp/__init__.py` / `api.py`. Prefer extending those over inventing parallel APIs.
 4. **Default intent param name is `__context`.** If that name is already in the tool schema, inject bumps to `__context_2`, `_3`, … and stamps `x-erato-context-param`. Configurable via `context_param` / `enable_tool_call_context`. Stored on events as `context` (+ `context_missing`). Adapters must extract using the resolved/cached name, not only the client default.
-5. **Prefer client over server dogfood.** Active LangChain `track_tool` attaches `__erato_analytics=client` (not in tools/list). FastMCP middleware strips it and skips `capture_tool_call` when present so one call → one event.
-6. **Stamp agent/session at invoke.** `EratoTrackedTool` reads LangGraph `configurable.agent_id` and `thread_id` (or `session_id`) when the tool runs; optional `scope_resolver` / defaults fill gaps. Do not rely on wrap-time `push_scope` alone.
-7. **Never fail the tool path.** Capture/transport errors must be swallowed (debug-logged). Missing DSN → no-op client. `init()` also reads `ERATO_MCP_DSN` / `ERATO_MCP_SERVER_NAME` / `ERATO_MCP_ENVIRONMENT` / `ERATO_MCP_DEBUG`; explicit args override env. Explicit invalid DSN raises `EratoDSNError`; env/missing DSN stays no-op.
+5. **Server session handle is optional `__session`.** FastMCP injects it when `enable_session_tracking` and no `resolve_session_id` hook. Mint on omit/`start`, mirror when provided, always attach `session` on the tool result. Best-effort LLM echo — not a protocol guarantee. Stamp `x-erato-session-param`. Identity (`identify` → `user_id` / `user_name`, `initialize` → `client_name` / `client_version`) is a separate axis; never invent sessions from caller+time windows.
+6. **Prefer client over server dogfood.** Active LangChain `track_tool` attaches `__erato_analytics=client` (not in tools/list). FastMCP middleware strips it and skips `capture_tool_call` when present so one call → one event.
+7. **Stamp agent/session at invoke.** `EratoTrackedTool` reads LangGraph `configurable.agent_id` and `thread_id` (or `session_id`) when the tool runs; optional `scope_resolver` / defaults fill gaps. Do not rely on wrap-time `push_scope` alone.
+8. **Never fail the tool path.** Capture/transport/identity/session errors must be swallowed (debug-logged). Missing DSN → no-op client. `init()` also reads `ERATO_MCP_DSN` / `ERATO_MCP_SERVER_NAME` / `ERATO_MCP_ENVIRONMENT` / `ERATO_MCP_DEBUG`; explicit args override env. Explicit invalid DSN raises `EratoDSNError`; env/missing DSN stays no-op.
 
 ## Layout
 
 | Path | Role |
 |------|------|
 | `src/erato_mcp/context.py` | `choose_context_param` / `inject_context_schema` / `extract_context` |
+| `src/erato_mcp/session.py` | `__session` inject/extract, mint/mirror, `attach_session_to_result` |
+| `src/erato_mcp/identity.py` | `UserIdentity`, `identify` helpers, `ClientInfoCache` |
 | `src/erato_mcp/capture.py` | `tool_call` context manager, `capture_tool_call` |
 | `src/erato_mcp/wrap.py` | `wrap_callable` / `@track` |
 | `src/erato_mcp/policy.py` | `ToolAnalyticsPolicy`, preview filtering, registry |
-| `src/erato_mcp/client.py` | `init`, sampling, `before_send`, tool policies |
+| `src/erato_mcp/client.py` | `init`, sampling, `before_send`, tool policies, session/identify options |
 | `src/erato_mcp/transport.py` | Background queue + batched HTTP |
 | `src/erato_mcp/integrations/fastmcp.py` | Server middleware + `@analytics_policy` / `erato_tool` |
 | `src/erato_mcp/integrations/langchain.py` | Client `BaseTool` wrapper |

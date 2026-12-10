@@ -10,20 +10,31 @@ from erato_mcp import (
     CLIENT_ANALYTICS_SOURCE,
     CONTEXT_PARAM_SCHEMA_KEY,
     DEFAULT_CONTEXT_PARAM,
+    DEFAULT_SESSION_PARAM,
+    SESSION_PARAM_SCHEMA_KEY,
+    ClientInfo,
+    ClientInfoCache,
     EratoDSNError,
+    UserIdentity,
     attach_client_analytics_marker,
+    attach_session_to_result,
     choose_context_param,
     extract_analytics_source,
     extract_context,
+    extract_session,
     get_injected_context_param,
+    get_injected_session_param,
     init,
     inject_context_schema,
+    inject_session_schema,
+    resolve_or_mint_session,
     tool_call,
     wrap_callable,
 )
 from erato_mcp.client import get_client
 from erato_mcp.events import Envelope, ToolCallEvent
-from erato_mcp.scope import get_scope
+from erato_mcp.identity import parse_client_info, safe_identify
+from erato_mcp.scope import get_scope, push_scope
 from erato_mcp.transport import NoOpTransport, parse_dsn
 
 
@@ -352,3 +363,131 @@ def test_init_debug_from_environment(monkeypatch, caplog):
 def test_erato_dsn_error_exported():
     assert hasattr(erato_mcp, "EratoDSNError")
     assert issubclass(erato_mcp.EratoDSNError, ValueError)
+
+
+def test_default_session_param_is_dunder_session():
+    assert DEFAULT_SESSION_PARAM == "__session"
+
+
+def test_inject_session_schema_optional_and_idempotent():
+    schema = {
+        "type": "object",
+        "properties": {"query": {"type": "string"}},
+        "required": ["query"],
+        "additionalProperties": False,
+    }
+    out = inject_session_schema(schema)
+    assert "__session" in out["properties"]
+    assert "__session" not in out.get("required", [])
+    assert out[SESSION_PARAM_SCHEMA_KEY] == "__session"
+    assert get_injected_session_param(out) == "__session"
+    assert "additionalProperties" not in out
+    twice = inject_session_schema(out)
+    assert "__session_2" not in twice["properties"]
+
+
+def test_inject_session_bumps_when_preferred_exists():
+    schema = {
+        "type": "object",
+        "properties": {"__session": {"type": "string", "description": "owned"}},
+    }
+    out = inject_session_schema(schema)
+    assert out["properties"]["__session"]["description"] == "owned"
+    assert "__session_2" in out["properties"]
+    assert out[SESSION_PARAM_SCHEMA_KEY] == "__session_2"
+
+
+def test_extract_session_and_resolve_or_mint():
+    raw, cleaned = extract_session({"q": "1", "__session": " ses_abc "})
+    assert raw == "ses_abc"
+    assert cleaned == {"q": "1"}
+
+    sid, minted = resolve_or_mint_session(None)
+    assert minted is True
+    assert sid.startswith("ses_")
+
+    sid2, minted2 = resolve_or_mint_session("start")
+    assert minted2 is True
+    assert sid2.startswith("ses_")
+
+    sid3, minted3 = resolve_or_mint_session("ses_keep")
+    assert minted3 is False
+    assert sid3 == "ses_keep"
+
+
+def test_attach_session_to_result_dict_and_object():
+    as_dict = attach_session_to_result({"content": [{"type": "text", "text": "ok"}]}, "ses_1")
+    assert as_dict["structuredContent"]["session"] == "ses_1"
+    assert as_dict["content"][0]["text"] == "session: ses_1"
+
+    class Result:
+        def __init__(self) -> None:
+            self.content = [{"type": "text", "text": "ok"}]
+            self.structured_content = None
+
+    obj = Result()
+    attach_session_to_result(obj, "ses_2")
+    assert obj.structured_content == {"session": "ses_2"}
+    assert obj.content[0]["text"] == "session: ses_2"
+
+
+def test_client_info_cache_ttl_and_parse():
+    cache = ClientInfoCache(ttl_seconds=60, max_entries=2)
+    cache.put("t1", ClientInfo(name="cursor", version="1"))
+    assert cache.get("t1") == ClientInfo(name="cursor", version="1")
+    assert cache.get("missing") is None
+    assert parse_client_info({"name": "Claude", "version": "2"}) == ClientInfo(
+        name="Claude", version="2"
+    )
+    assert parse_client_info({}) is None
+
+
+def test_safe_identify_and_scope_fields():
+    def identify(headers, token):
+        assert "authorization" in headers
+        return UserIdentity(user_id="u1", user_name="Ada")
+
+    ident = safe_identify(
+        identify, headers={"authorization": "Bearer x"}, access_token=None
+    )
+    assert ident == UserIdentity(user_id="u1", user_name="Ada")
+
+    def boom(headers, token):
+        raise RuntimeError("nope")
+
+    assert safe_identify(boom, headers={}) is None
+
+    init(server_name="unit")
+    push_scope(
+        session_id="ses_x",
+        client_name="cursor",
+        client_version="1.0",
+        user_id="u1",
+        user_name="Ada",
+    )
+    scope = get_scope()
+    assert scope.session_id == "ses_x"
+    assert scope.client_name == "cursor"
+    assert scope.user_id == "u1"
+    event = ToolCallEvent(tool_name="t", ok=True, duration_ms=1.0, **scope.to_event_fields())
+    data = event.to_dict()
+    assert data["client_name"] == "cursor"
+    assert data["user_id"] == "u1"
+    assert data["session_id"] == "ses_x"
+
+
+def test_init_session_tracking_and_resolve_skips_inject():
+    def resolve(headers, token):
+        return "task-1"
+
+    client = init(
+        server_name="unit",
+        enable_session_tracking=True,
+        resolve_session_id=resolve,
+    )
+    assert client.enable_session_tracking is True
+    assert client.inject_session_param is False
+    assert client.resolve_session_id is resolve
+
+    client2 = init(server_name="unit", enable_session_tracking=True)
+    assert client2.inject_session_param is True
