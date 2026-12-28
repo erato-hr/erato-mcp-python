@@ -6,6 +6,21 @@ Track MCP tool calls with analytics that capture what your AI agent was trying t
 **PyPI:** `pip install erato-mcp`  
 **Python:** `>=3.11`
 
+## Where a tool event goes
+
+The [FastMCP](src/erato_mcp/integrations/fastmcp.py) and
+[LangChain](src/erato_mcp/integrations/langchain.py) adapters feed the same
+[capture API](src/erato_mcp/capture.py). The [transport](src/erato_mcp/transport.py)
+batches events for the EratoExpert Web (EEW) analytics endpoint.
+When both sides are instrumented, the client marker lets the server skip
+duplicate capture. Analytics must leave the tool result unchanged.
+
+[EratoWeb](https://github.com/erato-hr/eratoweb) handles the admin UI and Erato
+tool access. Private Web, EE and Agents requests use `ee_web_client`.
+This SDK handles analytics only. See the [repository map](https://github.com/erato-hr/eratoweb/blob/HEAD/docs/architecture/repozitoriji.md)
+and [contributor guide](AGENTS.md). For core changes run
+`python -m pytest tests/test_core_api.py tests/test_policy.py` with the test extra.
+
 ## Install
 
 ```bash
