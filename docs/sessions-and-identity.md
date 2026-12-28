@@ -21,6 +21,77 @@ With `EratoAnalyticsMiddleware` and no custom hooks:
 
 Turn session handling off with `init(enable_session_tracking=False)`.
 
+## Private conversation IDs
+
+Starting with 0.4.0, opt in to pseudonymous conversation grouping. For a server
+dedicated to a single tenant and connection, configure a fixed namespace.
+
+```python
+import os
+from erato_mcp import init
+from erato_mcp.integrations.fastmcp import EratoAnalyticsMiddleware
+
+init(context_required=False)
+mcp.add_middleware(EratoAnalyticsMiddleware(
+    session_secret=os.environ["MY_SESSION_SECRET"],
+    session_namespace="demo/connection-1",
+))
+```
+
+Use the same random secret on all replicas. Rotating it starts a new set of
+session IDs. On shared servers, supply a callable as `session_namespace`.
+It receives `(headers, access_token)` and must return a stable, unambiguous
+string derived from the verified tenant and connection. If the callback
+fails, the tool still runs and session enrichment is skipped. Never use a
+token itself as the namespace. A nonempty `resolve_session_id` result keeps
+its existing behavior and takes precedence over this mechanism.
+
+The SDK checks these optional signals in order. A client or intermediary can
+omit them. The `session_source` field identifies the signal used for each call.
+
+| Input | `session_source` |
+|---|---|
+| MCP `params._meta` key `openai/session`, `gen_ai.conversation.id`, `vscode.conversationId`, `ai.opencode/sessionID` or `hr.erato/conversationId` | The matching key |
+| MCP `params._meta.threadId` | `codex/threadId` |
+| `X-MCP-Session-Id` supplied by a configured client | `header` |
+| Dedicated stdio server's `MUSE_SESSION_ID` or `CLAUDE_CODE_SESSION_ID` | `muse/stdio` or `claude/stdio` |
+| Model echoes a `ses_` handle with 32 lowercase hexadecimal digits via `__session` | `model` |
+| No usable signal, including missing, malformed or `start` handle | `generated` |
+
+Set `use_session_header=True` only for a client configured to send a
+conversation ID in that custom header. The transport's `Mcp-Session-Id`,
+request IDs, traces and Poppy tokens do not qualify. For stdio, explicitly
+pass `session_environ=os.environ` only if the process serves one conversation.
+A process that spans chats can retain a previous ID.
+
+Custom adapters can separate the two identifiers at the tool boundary.
+
+```python
+from erato_mcp import resolve_analytics_session
+from erato_mcp.scope import Scope
+
+session_id, source, handle = resolve_analytics_session(
+    meta=params.get("_meta"),
+    raw=params.get("arguments", {}).get("__session"),
+    namespace=verified_connection_namespace,
+    secret=session_secret,
+)
+event_scope = Scope(session_id=session_id, session_source=source)
+```
+
+Use `scope_override=event_scope` when capturing the event, including your usual
+server and environment fields. Strip injected arguments before invoking the
+tool. Return only the opaque `handle` as `session` for the model. A repeated
+handle continues the same grouping if metadata is absent. Parallel calls
+without metadata or a shared handle can create separate groups.
+
+The SDK derives the handle for a native ID and the analytics ID for any
+handle using separate HMAC-SHA256 inputs scoped by namespace. No raw client
+ID or handle is needed in the event. These hints are untrusted and must
+never influence authentication, authorization, retries or access to chat
+history. Older ingestion services can drop the optional `session_source`
+field and still group events by `session_id`.
+
 ## Optional hooks
 
 ```python
@@ -52,7 +123,7 @@ Hooks run on the tool path; failures are swallowed (event goes out without that 
 
 ## How `session_id` is chosen
 
-When `enable_session_tracking` is on, FastMCP resolves in this order:
+When `enable_session_tracking` is on and private IDs are disabled, FastMCP resolves in this order:
 
 1. Non-empty result from `resolve_session_id`
 2. Else `__session` mint/mirror (when inject is enabled, or the arg was sent anyway)

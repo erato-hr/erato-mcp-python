@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hmac
+import json
 import re
 from collections.abc import Mapping
 from copy import deepcopy
@@ -23,6 +25,25 @@ SESSION_RESULT_KEY = "session"
 SESSION_START_VALUES = frozenset({"", "start"})
 
 _BUMPED_PARAM_RE = re.compile(r"^(.+)_(\d+)$")
+_HANDLE_RE = re.compile(r"ses_[0-9a-f]{32}")
+
+# Per-conversation metadata only. Request IDs, traces and transport IDs are
+# independent of conversations. Prefer explicit names over generic threadId.
+_META_SOURCES = {
+    "openai/session": "openai/session",
+    "gen_ai.conversation.id": "gen_ai.conversation.id",
+    "vscode.conversationId": "vscode.conversationId",
+    "ai.opencode/sessionID": "ai.opencode/sessionID",
+    "hr.erato/conversationId": "hr.erato/conversationId",
+    "threadId": "codex/threadId",
+}
+_STDIO_SOURCES = {
+    "MUSE_SESSION_ID": "muse/stdio",
+    "CLAUDE_CODE_SESSION_ID": "claude/stdio",
+}
+SESSION_SOURCES = frozenset({
+    *_META_SOURCES.values(), *_STDIO_SOURCES.values(), "header", "model", "generated",
+})
 
 
 def choose_session_param(
@@ -123,6 +144,74 @@ def extract_session(
 def mint_session_id() -> str:
     """Return a new analytics session id (``ses_<hex>``)."""
     return f"ses_{uuid4().hex}"
+
+
+def _conversation_id(value: object) -> str | None:
+    if not isinstance(value, str) or not 1 <= len(value) <= 1024:
+        return None
+    value = value.strip()
+    if not value or not value.isprintable() or value.startswith(("{{", "${")):
+        return None
+    return value
+
+
+def _native_session(
+    meta: Mapping[str, Any] | None,
+    headers: Mapping[str, str | None] | None,
+    environ: Mapping[str, str] | None,
+) -> tuple[str, str] | None:
+    if isinstance(meta, Mapping):
+        for key, source in _META_SOURCES.items():
+            if value := _conversation_id(meta.get(key)):
+                return source, value
+    if isinstance(headers, Mapping):
+        for name, raw in headers.items():
+            if isinstance(name, str) and name.lower() == "x-mcp-session-id":
+                if value := _conversation_id(raw):
+                    return "header", value
+    if isinstance(environ, Mapping):
+        for key, source in _STDIO_SOURCES.items():
+            if value := _conversation_id(environ.get(key)):
+                return source, value
+    return None
+
+
+def resolve_analytics_session(
+    *,
+    meta: Mapping[str, Any] | None = None,
+    headers: Mapping[str, str | None] | None = None,
+    environ: Mapping[str, str] | None = None,
+    raw: str | None = None,
+    namespace: str,
+    secret: str | bytes,
+) -> tuple[str, str, str]:
+    """Return (analytics session_id, session_source, model-visible handle).
+
+    Set namespace from the authenticated tenant and connection. Pass headers
+    only for a configured X-MCP-Session-Id and environ only for a stdio server.
+    These hints group events and never confer authority or retrieve history.
+    """
+    if not isinstance(namespace, str) or not namespace.strip():
+        raise ValueError("A session namespace is required")
+    key = secret.encode() if isinstance(secret, str) else secret
+    if not isinstance(key, bytes) or not key.strip():
+        raise ValueError("A session secret is required")
+
+    def pseudonym(purpose: str, value: str) -> str:
+        data = json.dumps(["erato-mcp/session/v1", namespace, purpose, value])
+        return "ses_" + hmac.digest(key, data.encode(), "sha256")[:16].hex()
+
+    native = _native_session(meta, headers, environ)
+    if native:
+        source, value = native
+        handle = pseudonym(source, value)
+    elif isinstance(raw, str) and _HANDLE_RE.fullmatch(raw.strip()):
+        source, handle = "model", raw.strip()
+    else:
+        source, handle = "generated", mint_session_id()
+    # A model echo can bridge calls with missing metadata. The public handle
+    # stays separate from the ID retained in analytics, even for model echoes.
+    return pseudonym("event", handle), source, handle
 
 
 def resolve_or_mint_session(raw: str | None) -> tuple[str, bool]:

@@ -183,10 +183,16 @@ Each event can carry:
 | Field | Meaning |
 |-------|---------|
 | `session_id` | One task / interaction (groups related tool calls) |
+| `session_source` | Optional origin of the session grouping, such as `openai/session`, `model` or `generated` |
 | `user_id` / `user_name` | End user — only if you pass `identify=` to `init()` |
 | `client_name` / `client_version` | MCP host from `initialize.clientInfo` (best-effort) |
 
 Default FastMCP path uses optional `__session` mint/mirror. Pass `resolve_session_id=` to supply your own task id (disables `__session` inject). Details and examples: [docs/sessions-and-identity.md](docs/sessions-and-identity.md).
+
+For [private conversation IDs](docs/sessions-and-identity.md#private-conversation-ids),
+pass `session_secret` and `session_namespace` to `EratoAnalyticsMiddleware`.
+The SDK uses available client metadata and falls back to the model's optional
+`__session` handle. Custom MCP adapters can call `resolve_analytics_session` directly.
 
 ### Per-tool / per-parameter I/O policy
 

@@ -45,6 +45,7 @@ class ToolCallEvent:
     tags: dict[str, str] = field(default_factory=dict)
     sdk_name: str = "erato-mcp"
     sdk_version: str = __version__
+    session_source: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -56,6 +57,8 @@ class ToolCallEvent:
             data.pop("result_preview", None)
         if not data.get("tags"):
             data.pop("tags", None)
+        if data.get("session_source") is None:
+            data.pop("session_source", None)
         return data
 
 

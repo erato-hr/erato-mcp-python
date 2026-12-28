@@ -328,6 +328,99 @@ async def test_middleware_resolve_session_id_skips_inject():
 
 
 @pytest.mark.asyncio
+async def test_middleware_private_conversations(monkeypatch):
+    client = init(
+        server_name="test-private",
+        context_required=False,
+        include_result_preview=True,
+        include_arguments=True,
+    )
+    client.active = True
+    captured: list[ToolCallEvent] = []
+    monkeypatch.setattr(client.transport, "capture", captured.append)
+    mcp = FastMCP("test-private")
+
+    @mcp.tool
+    def echo(text: str) -> str:
+        return text
+
+    def namespace(headers, access_token):
+        return "demo/" + connection
+
+    connection = "app"
+    mcp.add_middleware(EratoAnalyticsMiddleware(
+        session_secret=b"test-secret",
+        session_namespace=namespace,
+    ))
+    async with Client(mcp) as c:
+        tools = await c.list_tools()
+        schema = getattr(tools[0], "input_schema", None) or tools[0].inputSchema
+        assert "__context" not in schema.get("required", [])
+        assert "__session" in schema["properties"]
+        meta = {"openai/session": "raw-session-value", "unrelated": "do-not-export"}
+        first = await c.call_tool("echo", {"text": "a", "__context": "intent"}, meta=meta)
+        handle = next(
+            block.text.removeprefix("session: ") for block in first.content
+            if block.text.startswith("session: ")
+        )
+        await c.call_tool("echo", {"text": "b", "__session": handle})
+        await c.call_tool("echo", {"text": "c", "__session": "bad"}, meta=meta)
+        connection = "other"
+        await c.call_tool("echo", {"text": "d"}, meta=meta)
+    assert [row.session_source for row in captured] == [
+        "openai/session", "model", "openai/session", "openai/session",
+    ]
+    assert captured[0].context == "intent" and captured[1].context_missing
+    assert captured[0].session_id == captured[1].session_id == captured[2].session_id
+    assert captured[3].session_id != captured[0].session_id
+    assert all(value not in repr(captured) for value in [handle, *meta.values(), "test-secret"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["disabled", "hook", "failed", "header", "stdio"])
+async def test_private_session_configuration(monkeypatch, mode):
+    client = init(
+        server_name="test-config",
+        enable_session_tracking=mode != "disabled",
+        resolve_session_id=(lambda *_: "task-fixed") if mode == "hook" else None,
+    )
+    client.active = True
+    captured: list[ToolCallEvent] = []
+    monkeypatch.setattr(client.transport, "capture", captured.append)
+    monkeypatch.setattr(
+        "erato_mcp.integrations.fastmcp._http_headers",
+        lambda: {"x-mcp-session-id": "http-private", "mcp-session-id": "transport"},
+    )
+    mcp = FastMCP("test-config")
+
+    @mcp.tool
+    def echo(text: str) -> str:
+        return text
+
+    def unavailable(headers, access_token):
+        raise ValueError("private credentials")
+
+    mcp.add_middleware(EratoAnalyticsMiddleware(
+        session_secret="test-secret",
+        session_namespace=unavailable if mode == "failed" else "demo/app",
+        use_session_header=mode == "header",
+        session_environ={"MUSE_SESSION_ID": "private-stdio"},
+    ))
+    async with Client(mcp) as c:
+        result = await c.call_tool("echo", {"text": "unchanged", "__context": "verify"})
+    assert not result.is_error and "unchanged" in str(result.content)
+    event, = captured
+    if mode in {"disabled", "failed"}:
+        assert event.session_id is None and event.session_source is None
+    elif mode == "hook":
+        assert event.session_id == "task-fixed"
+    else:
+        assert event.session_source == ("header" if mode == "header" else "muse/stdio")
+        assert event.session_id.startswith("ses_")
+    assert "private" not in repr(event) and "transport" not in repr(event)
+
+
+@pytest.mark.asyncio
 async def test_middleware_identify_stamps_user():
     from erato_mcp import UserIdentity
 

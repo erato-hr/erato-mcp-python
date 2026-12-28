@@ -1,6 +1,6 @@
 # Publishing `erato-mcp`
 
-Current package version in-tree: **0.3.2**. Last PyPI: **[0.3.1](https://pypi.org/project/erato-mcp/0.3.1/)**.
+Current package version in-tree is **0.4.0**. Check [PyPI](https://pypi.org/project/erato-mcp/) separately for published versions.
 
 ## Version bump
 

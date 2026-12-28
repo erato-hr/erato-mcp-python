@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Mapping
 from typing import Any, Callable, TypeVar
 
 from erato_mcp.capture import capture_tool_call, outcome_from_tool_result
@@ -32,6 +33,7 @@ from erato_mcp.session import (
     extract_session,
     get_injected_session_param,
     inject_session_schema,
+    resolve_analytics_session,
     resolve_or_mint_session,
 )
 
@@ -264,6 +266,16 @@ def _resolve_deployer_session(client: Client, headers: dict[str, str]) -> str | 
     return text or None
 
 
+def _request_meta(context: MiddlewareContext) -> Mapping[str, Any] | None:
+    # FastMCP may rebuild the message for middleware, keeping the original
+    # metadata only on the request. Older MCP versions use a Pydantic model.
+    request = getattr(context.fastmcp_context, "request_context", None)
+    meta = getattr(request, "meta", None)
+    if meta is None:
+        meta = getattr(context.message, "meta", None)
+    return meta if isinstance(meta, Mapping) else getattr(meta, "model_extra", None)
+
+
 class EratoAnalyticsMiddleware(Middleware):
     """
     FastMCP middleware that injects intent/session into tool schemas and captures calls.
@@ -277,8 +289,22 @@ class EratoAnalyticsMiddleware(Middleware):
         mcp.add_middleware(EratoAnalyticsMiddleware())
     """
 
-    def __init__(self, *, source: str = "server") -> None:
+    def __init__(
+        self,
+        *,
+        source: str = "server",
+        session_secret: str | bytes | None = None,
+        session_namespace: str | Callable[[dict[str, str], Any], str] | None = None,
+        use_session_header: bool = False,
+        session_environ: Mapping[str, str] | None = None,
+    ) -> None:
         super().__init__()
+        if (session_namespace is None) != (session_secret is None):
+            raise ValueError("Provide both session_secret and session_namespace")
+        self._session_secret = session_secret
+        self._session_namespace = session_namespace
+        self._use_session_header = use_session_header
+        self._session_environ = session_environ
         self._source = source
         configure_scope(source=source)
         self._tools_by_name: dict[str, Any] = {}
@@ -383,11 +409,27 @@ class EratoAnalyticsMiddleware(Middleware):
             access_token=_access_token(),
         )
 
-        session_id: str | None = None
+        session_id = session_source = handle = None
         if client.enable_session_tracking:
             deployer = _resolve_deployer_session(client, headers)
             if deployer:
                 session_id = deployer
+            elif self._session_secret is not None and self._session_namespace is not None:
+                try:
+                    namespace = self._session_namespace
+                    if callable(namespace):
+                        namespace = namespace(headers, _access_token())
+                    session_id, session_source, handle = resolve_analytics_session(
+                        namespace=namespace,
+                        secret=self._session_secret,
+                        meta=_request_meta(context),
+                        headers=headers if self._use_session_header else None,
+                        environ=self._session_environ,
+                        raw=raw_session,
+                    )
+                except Exception:
+                    # Do not log request details or fall back to a raw transport ID.
+                    logger.debug("erato_mcp analytics session unavailable")
             elif client.inject_session_param or raw_session is not None:
                 session_id, _minted = resolve_or_mint_session(raw_session)
             elif transport_sid:
@@ -399,6 +441,7 @@ class EratoAnalyticsMiddleware(Middleware):
             push_scope(
                 source=self._source,
                 session_id=session_id,
+                session_source=session_source,
                 client_name=client_info.name if client_info else None,
                 client_version=client_info.version if client_info else None,
                 user_id=identity.user_id if identity else None,
@@ -435,7 +478,7 @@ class EratoAnalyticsMiddleware(Middleware):
                 and not skip_capture
             ):
                 try:
-                    result = attach_session_to_result(result, session_id)
+                    result = attach_session_to_result(result, handle or session_id)
                 except Exception:
                     logger.debug(
                         "erato_mcp attach_session_to_result failed", exc_info=True
